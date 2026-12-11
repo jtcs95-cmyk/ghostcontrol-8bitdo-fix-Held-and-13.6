@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "xinput_pad.h"
+#include "ds4_pad.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -143,7 +144,25 @@ static void test_bad_reports(void) {
     CHECK_EQ(xinput_handle_packet(b, 20, NULL), 0);
 }
 
+/* The window the slot waits for the first report, and the fact that a valid report is
+ * what closes it: the adapter needs five seconds after 01 03 02, a DualShock 4 one. */
+static void test_trial_window(void) {
+    uint8_t b[20];
+    struct gc_input in;
+    CHECK_EQ(XINPUT_TRIAL_MS, 5000);
+    CHECK_EQ(DS4_TRIAL_MS, 1000);
+    /* A neutral report is a valid one: this is what makes the slot accept the device
+     * and clear the window (main.c clears it on the first accepted report). */
+    neutral(b);
+    memset(&in, 0, sizeof in);
+    CHECK_EQ(xinput_handle_packet(b, 20, &in), 1);
+    /* Garbage is not, and the slot keeps waiting. */
+    b[0] = 0x01;
+    CHECK_EQ(xinput_handle_packet(b, 20, &in), 0);
+}
+
 int main(void) {
+    test_trial_window();
     test_buttons();
     test_dpad();
     test_triggers();

@@ -791,7 +791,7 @@ static int open_ds4(struct slot *s, int fd, const struct gc_usb_identity *id, lo
     /* Every non-Sony pad that speaks this report: a DualShock 4 clone the console
      * does not know as its own, so its endpoints stay ours. */
     gc_log("DS4 %04x:%04x (non-Sony) claimed", id->vid, id->pid);
-    s->trial_until = now + 1000;       /* a report in a second, or it is not a DS4 */
+    s->trial_until = now + DS4_TRIAL_MS;   /* a report in a second, or it is not a DS4 */
     if (!s->out_open) return 0;
     /* An earlier run can leave its motors latched, and only an output report stops
      * them. */
@@ -806,7 +806,7 @@ static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id,
      * the console: 749 reports a second with it, zero without). LED-off and the
      * motors frame must never be sent — the dongle goes mute after LED-off. */
     if (s->out_open) pad_send(s, led, sizeof led);
-    s->trial_until = now + 1000;       /* same rule as DS4: a report, or it is not ours */
+    s->trial_until = now + XINPUT_TRIAL_MS;  /* the adapter needs longer than a DS4 */
     return 0;
 }
 static int parse_switch(struct slot *s, uint32_t len, long now) {
@@ -1188,6 +1188,12 @@ static void handle_report(struct slot *s, long now) {
         s->trial_until = 0;
     }
     s->have_state = 1;
+    if (s->id.kind == GC_KIND_XINPUT && s->trial_until) {
+        /* It talks: ours. Said once, because the window is cleared right here. */
+        gc_log("xinput: first report after %ld ms",
+               XINPUT_TRIAL_MS - (s->trial_until - now));
+        s->trial_until = 0;
+    }
     if (s->pad < 0) maybe_create_pad(s, now);
     else inject(s, now);
 }
@@ -1242,12 +1248,12 @@ static int slot_poll(struct slot *s, long now) {
      * usable report is handed back once, and not retried in this run. */
     if (s->trial_until && now >= s->trial_until) {
         const char *why = s->id.kind == GC_KIND_DS4
-                              ? (s->ds4_seen ? "not a DS4 (format)" : "not a DS4 (no report in 1 s)")
-                              : "not an XInput pad (no report in 1 s)";
+                              ? (s->ds4_seen ? "not a DS4 (format)" : "not a DS4 (no report)")
+                              : "not an XInput pad (no report)";
         s->trial_until = 0;
         trial_mark(s->id.vid, s->id.pid, s->id.kind);
         gc_log("%s: %s", s->path, why);
-        slot_close(s, "no report in 1 s", NULL);
+        slot_close(s, "no report", NULL);
         return 0;
     }
     /* The dongle keeps sitting on USB after the pad is switched off, so silence is the

@@ -16,6 +16,9 @@
  * valid flag 0x01 | 0x02). 0 on success. */
 int ds4_stop_rumble(int fd, struct usb_fs_endpoint *eps);
 
+/* A DualShock 4 streams as soon as it is asked, so one second is plenty. */
+#define DS4_TRIAL_MS 1000
+
 /* Is this the wired DualShock 4 report and not something that merely starts with
  * 0x01? Id 0x01, hat in the low nibble of byte 6 (0..8), and bytes 6/7 never both
  * 0xff — a pad that echoes a dead buffer sends that. */
