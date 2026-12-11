@@ -51,7 +51,7 @@
 #include "shortcut.h"
 #include "mbus.h"
 
-#define VERSION   "ghostcontrol-8bitdo v0.6"
+#define VERSION   "ghostcontrol-8bitdo v0.7-alpha3"
 #define PROC_NAME "gc-8bitdo.elf"     /* in the process list; at most 19 chars */
 #define DATA_DIR  "/data/ghostpad"
 #define LOG_PATH  DATA_DIR "/ghostcontrol-8bitdo.log"
