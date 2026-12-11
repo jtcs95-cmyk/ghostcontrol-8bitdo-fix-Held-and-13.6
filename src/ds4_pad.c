@@ -38,6 +38,15 @@ static uint32_t hat(unsigned v) {
     return v < 8 ? dirs[v] : 0;
 }
 
+int ds4_report_ok(const uint8_t *b, uint32_t len) {
+    const uint8_t *p;
+    if (!b || len < 10 || b[0] != 0x01) return 0;
+    p = b + 1;
+    if ((p[4] & 0x0f) > 8) return 0;              /* the hat is 0..8, 8 = released */
+    if (p[5] == 0xff && p[6] == 0xff) return 0;   /* a dead buffer, not a pad */
+    return 1;
+}
+
 int ds4_handle_packet(const uint8_t *b, uint32_t len, struct gc_input *o) {
     if (!b || !o || len < 1) return 0;
     unsigned off;

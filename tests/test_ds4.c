@@ -116,7 +116,33 @@ static void test_bad_reports(void) {
     CHECK(memcmp(&in, &keep, sizeof in) == 0);
 }
 
+/* The trial's format check: a real report passes, a pad that only starts with 0x01
+ * does not. Three valid ones in a row is what the slot asks for before it trusts it. */
+static void test_report_format(void) {
+    uint8_t b[64];
+    neutral(b);
+    CHECK_EQ(ds4_report_ok(b, 64), 1);
+    CHECK_EQ(ds4_report_ok(b, 64), 1);
+    CHECK_EQ(ds4_report_ok(b, 64), 1);         /* three in a row: accepted */
+
+    neutral(b);
+    b[5] = 0x0f;                                /* hat 15: not a DualShock 4 */
+    CHECK_EQ(ds4_report_ok(b, 64), 0);
+
+    neutral(b);
+    b[6] = 0xff; b[7] = 0xff;                   /* a dead buffer echoed back */
+    CHECK_EQ(ds4_report_ok(b, 64), 0);
+
+    neutral(b);
+    b[0] = 0x02;                                /* right id, wrong report */
+    CHECK_EQ(ds4_report_ok(b, 64), 0);
+
+    neutral(b);
+    CHECK_EQ(ds4_report_ok(b, 9), 0);           /* too short */
+}
+
 int main(void) {
+    test_report_format();
     test_buttons();
     test_hat();
     test_triggers_and_sticks();

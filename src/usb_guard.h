@@ -41,6 +41,14 @@ struct gc_usb_identity {
 
 enum { GC_USB_NO = 0, GC_USB_YES = 1, GC_USB_INVALID = -1, GC_USB_STORAGE = -2 };
 
+/* The device's own class must be one of these before its configuration is even read:
+ * 0x00 (class on the interfaces), 0x03 (HID) or 0xff (vendor). 0xef is the composite
+ * device class ("miscellaneous, use the interface association descriptors") — the Xbox
+ * Nano (045e:0b4e) reports it while its pad sits on a plain HID interface inside. */
+static inline int gc_usb_class_ok(unsigned c) {
+    return c == 0x00 || c == 0x03 || c == 0xef || c == 0xff;
+}
+
 static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
                                       struct gc_usb_identity *result) {
     unsigned seen[256] = {0}, count = 0, index = 0, last_alt = 0;

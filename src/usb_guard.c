@@ -49,7 +49,7 @@ static int gip_vendor(uint16_t vid) {
  * speakers, docks with a sound card), CDC 0x02 / 0x0a, image 0x06, printer
  * 0x07, storage 0x08, hub 0x09, smart card 0x0b, video 0x0e, wireless 0xe0. */
 static int device_class_ok(uint8_t c) {
-    return c == 0x00 || c == 0x03 || c == 0xff;
+    return gc_usb_class_ok(c);
 }
 
 static const char *class_name(unsigned c) {
@@ -65,6 +65,7 @@ static const char *class_name(unsigned c) {
     case 0x0b: return "smart card";
     case 0x0e: return "video";
     case 0xe0: return "wireless";
+    case 0xef: return "miscellaneous";
     default: return "not a controller";
     }
 }

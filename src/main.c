@@ -224,6 +224,8 @@ struct slot {
     long dev_mtime, mtime_check;     /* the node re-enumerates between adapter modes */
     long xi_win_at, xi_win_n;        /* reports in the last second */
     long trial_until;                /* taken on trial: no report in 1 s, hand it back */
+    unsigned ds4_ok;                 /* DualShock 4: valid reports in a row */
+    unsigned ds4_seen;               /* DualShock 4: reports seen at all during the trial */
     int first_arm;                   /* the first arming after open aborts a stale transfer */
     int wait_release;                /* turned off from the console's menu: a new pad only after the release */
     int xi_stalled;                  /* a "stalled" line was said and not yet "resumed" */
@@ -1106,6 +1108,15 @@ static void maybe_create_pad(struct slot *s, long now) {
 static void handle_report(struct slot *s, long now) {
     const struct pad_ops *ops = ops_of(s->id.kind);
     if (!ops->parse || !ops->parse(s, s->lenv[0], now)) return;
+    /* A device taken on trial as a DualShock 4 has to prove the format: three valid
+     * reports in a row, and nothing is sent to the console before that. Half of the
+     * pads that start with 0x01 are only wearing the id (GameSir G7 SE and friends). */
+    if (s->trial_until && s->id.kind == GC_KIND_DS4) {
+        s->ds4_seen++;
+        if (!ds4_report_ok(s->buf, s->lenv[0])) { s->ds4_ok = 0; return; }
+        if (++s->ds4_ok < 3) return;
+        s->trial_until = 0;
+    }
     s->have_state = 1;
     if (s->pad < 0) maybe_create_pad(s, now);
     else inject(s, now);
@@ -1160,9 +1171,10 @@ static int slot_poll(struct slot *s, long now) {
     }
     /* Taken on trial: a device whose interface looked right but that never sent a
      * usable report is handed back once, and not retried in this run. */
-    if (s->trial_until && !s->have_state && now >= s->trial_until) {
-        const char *why = s->id.kind == GC_KIND_DS4 ? "not a DS4 (no report in 1 s)"
-                                                    : "not an XInput pad (no report in 1 s)";
+    if (s->trial_until && now >= s->trial_until) {
+        const char *why = s->id.kind == GC_KIND_DS4
+                              ? (s->ds4_seen ? "not a DS4 (format)" : "not a DS4 (no report in 1 s)")
+                              : "not an XInput pad (no report in 1 s)";
         s->trial_until = 0;
         trial_mark(s->id.vid, s->id.pid);
         gc_log("%s: %s", s->path, why);

@@ -48,8 +48,23 @@ static int parse(unsigned want, struct gc_usb_identity *id) {
     return gc_usb_parse_config(buf, len, want, id);
 }
 
+/* The device class gate: the Xbox Nano reports 0xef (composite) and its pad sits on a
+ * plain HID interface inside, so that class must pass — garbage still will not. */
+static void test_device_class(void) {
+    CHECK_EQ(gc_usb_class_ok(0x00), 1);
+    CHECK_EQ(gc_usb_class_ok(0x03), 1);
+    CHECK_EQ(gc_usb_class_ok(0xff), 1);
+    CHECK_EQ(gc_usb_class_ok(0xef), 1);          /* composite / IAD */
+    CHECK_EQ(gc_usb_class_ok(0x08), 0);          /* storage */
+    CHECK_EQ(gc_usb_class_ok(0x09), 0);          /* hub */
+    CHECK_EQ(gc_usb_class_ok(0x01), 0);          /* audio */
+    CHECK_EQ(gc_usb_class_ok(0xe0), 0);          /* wireless */
+}
+
 int main(void) {
     struct gc_usb_identity id;
+
+    test_device_class();
 
     /* ── accepted ─────────────────────────────────────────────────────── */
     reset(1); iface(0, 0, 2, 0x03, 0x00, 0x00);
@@ -134,6 +149,13 @@ int main(void) {
     /* alt != 0 on the first interface: refused (the pad never sits on an alt). */
     reset(1); iface(0, 1, 1, 0x03, 0x00, 0x00); ep(0x81, 0x03, 64, 1);
     CHECK_EQ(parse(GC_KIND_DS4, &id), GC_USB_INVALID);
+
+    /* A composite device (class 0xef on the device, HID inside) — the Nano's shape:
+     * the interface checks are the ones that decide, and they still do. */
+    reset(1); iface(0, 0, 1, 0x03, 0x00, 0x00); ep(0x81, 0x03, 64, 1);
+    CHECK_EQ(parse(GC_KIND_DS4, &id), GC_USB_YES);
+    reset(1); iface(0, 0, 1, 0x03, 0x01, 0x01); ep(0x81, 0x03, 8, 10);   /* a keyboard */
+    CHECK(parse(GC_KIND_DS4, &id) != GC_USB_YES);
 
     /* Nothing at all, and NULL. */
     memset(&id, 0, sizeof id);
