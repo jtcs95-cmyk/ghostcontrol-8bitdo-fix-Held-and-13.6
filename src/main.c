@@ -991,6 +991,16 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
     if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &s->hid)) {
         gc_log("%s: hid: iface %u rejected (%s)", s->path, id->iface_index,
                s->hid.why[0] ? s->hid.why : "not a gamepad");
+        /* "No top-level collection" means the bytes were not a descriptor at all — the
+         * device answered before it settled (the same node gave a good 145-byte answer a
+         * second later). That is a bad read, not a verdict: drop it and let the next scan
+         * ask again, and do not remember the device as "not a gamepad". */
+        if (!hid_has_app_collection(&s->hid)) {
+            hid_cache_forget(id->vid, id->pid, id->iface_index);
+            gc_log("%s: hid: answer is not a descriptor, will read again", s->path);
+            slot_close(s, "no HID descriptor", NULL);
+            return -1;
+        }
         /* Another interface of the same device may be the pad; the scan already knows
          * which one, so just hand the slot back and let it reopen there. */
         int other = hid_iface_get(id->vid, id->pid);

@@ -74,6 +74,10 @@ int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
  * the pad, so the choice is a rule, not a guess in the caller. */
 int hid_pick_interface(const struct hid_pad *cand, unsigned n);
 
+/* 1 when the parser saw a top-level Application collection at all: 0 means the bytes
+ * were not a report descriptor (an early answer from a device that has not settled). */
+int hid_has_app_collection(const struct hid_pad *pad);
+
 /* 1 when the table has a Generic Desktop X axis: a gamepad without one means the
  * descriptor read was cut short (the console answered 145 bytes with garbage inside). */
 int hid_has_dx(const struct hid_pad *pad);

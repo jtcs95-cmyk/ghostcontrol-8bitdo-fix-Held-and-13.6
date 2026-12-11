@@ -219,6 +219,10 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
     return 1;
 }
 
+int hid_has_app_collection(const struct hid_pad *pad) {
+    return pad && pad->collections[0] != 0;
+}
+
 int hid_has_dx(const struct hid_pad *pad) {
     if (!pad) return 0;
     for (unsigned i = 0; i < pad->n; i++)
