@@ -17,6 +17,7 @@
 #include "hid_pad.h"
 #include "pad_rules.h"
 #include "pad_maps.h"
+#include "hid_cache.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -364,6 +365,68 @@ static void test_report_id_offset(void) {
     }
 }
 
+/* The console's HID driver sometimes already sits on the interface, and the control
+ * request is refused until it is off. One detach, one retry — and both errnos are kept
+ * so the log can say which attempt failed with what. */
+struct detach_fake {
+    int reads, detaches, fail_first_with, ok_after;
+    const uint8_t *desc;
+    int desc_len;
+};
+
+static int df_read(int fd, unsigned iface, uint8_t *buf, size_t len, void *ctx) {
+    struct detach_fake *f = ctx;
+    (void)fd; (void)iface;
+    f->reads++;
+    if (!f->desc) return f->fail_first_with ? -f->fail_first_with : -22;
+    if (f->reads == 1 && f->fail_first_with) return -f->fail_first_with;
+    if ((size_t)f->desc_len > len) return -22;
+    memcpy(buf, f->desc, (size_t)f->desc_len);
+    return f->desc_len;
+}
+
+static int df_detach(int fd, unsigned iface, void *ctx) {
+    struct detach_fake *f = ctx;
+    (void)fd; (void)iface;
+    f->detaches++;
+    return 0;
+}
+
+static void test_detach_retry(void) {
+    struct detach_fake f = { 0, 0, 25, 0, pad_desc, (int)sizeof pad_desc };
+    int e1 = 0, e2 = 0, n;
+    const struct hid_cache_entry *ce;
+
+    hid_cache_reset();
+    n = hid_cache_probe_detach(9, 0x2dc8, 0x3105, 0, df_read, &f, df_detach, &e1, &e2);
+    CHECK_EQ(n, (long)sizeof pad_desc);      /* second attempt succeeded */
+    CHECK_EQ(f.reads, 2);
+    CHECK_EQ(f.detaches, 1);                 /* exactly one detach, never a loop */
+    CHECK_EQ(e1, 25);                        /* ENOTTY from the first attempt */
+    CHECK_EQ(e2, 0);
+    ce = hid_cache_get(0x2dc8, 0x3105, 0);
+    CHECK(ce != 0);
+    CHECK_EQ(ce->len, (long)sizeof pad_desc);
+
+    /* Both attempts fail: one detach, one line worth of errnos, and nothing cached. */
+    {
+        struct detach_fake g = { 0, 0, 5, 0, 0, 0 };
+        g.fail_first_with = 5;
+        hid_cache_reset();
+        n = hid_cache_probe_detach(9, 0x2dc8, 0x3105, 0, df_read, &g, df_detach, &e1, &e2);
+        CHECK_EQ(n, 0);
+        CHECK_EQ(g.reads, 2);
+        CHECK_EQ(g.detaches, 1);
+        CHECK_EQ(e1, 5);
+        CHECK_EQ(e2, 5);
+        CHECK(hid_cache_get(0x2dc8, 0x3105, 0) == 0);
+        /* and a forgotten failure is asked again on the next scan */
+        hid_cache_forget(0x2dc8, 0x3105, 0);
+        CHECK_EQ(hid_cache_probe(9, 0x2dc8, 0x3105, 0, df_read, &g), 0);
+        CHECK_EQ(g.reads, 3);
+    }
+}
+
 /* A pad sends the same report over and over when nothing moves. The decode has to
  * succeed every time, otherwise the slot treats a finished read as "nothing came" and
  * stops being useful. */
@@ -445,6 +508,7 @@ int main(void) {
     test_dinput_live_descriptor();
     test_report_id_offset();
     test_repeated_report();
+    test_detach_retry();
     test_hat_directions();
     test_map_table();
     test_pick_interface();

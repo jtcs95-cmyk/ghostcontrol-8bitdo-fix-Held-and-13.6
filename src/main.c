@@ -860,6 +860,12 @@ static int read_desc_cb(int fd, unsigned iface, uint8_t *buf, size_t len, void *
     return hid_read_report_descriptor(fd, iface, buf, len, &tries);
 }
 
+static int detach_cb(int fd, unsigned iface, void *ctx) {
+    int i = (int)iface;
+    (void)ctx;
+    return ioctl(fd, USB_IFACE_DRIVER_DETACH, &i);
+}
+
 /* Read the report descriptor of every HID interface now, while the node is fresh, and
  * remember which interface describes a gamepad. This is the only moment the request
  * works: after a claim the same device answers two zero bytes or EIO — the D-input
@@ -881,11 +887,19 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
             unsigned iface = cfg[i + 2];
             const struct hid_cache_entry *ce;
             struct hid_pad probe;
+            int err1 = 0, err2 = 0;
             if ((int)iface == best) { i += len; continue; }
-            hid_cache_probe(fd, id->vid, id->pid, iface, read_desc_cb, 0);
+            hid_cache_probe_detach(fd, id->vid, id->pid, iface, read_desc_cb, 0,
+                                   detach_cb, &err1, &err2);
             ce = hid_cache_get(id->vid, id->pid, iface);
             if (!ce) {
-                gc_log("%s: hid: iface %u: descriptor unavailable", path, iface);
+                /* Both attempts are reported with their errno: 25 (ENOTTY) and 5 (EIO)
+                 * are different stories, and without the numbers we are blind. */
+                if (err1 || err2)
+                    gc_log("%s: hid: iface %u: read failed (errno %d, attempt 1/2), "
+                           "errno %d after detach (attempt 2/2)", path, iface, err1, err2);
+                else
+                    gc_log("%s: hid: iface %u: descriptor unavailable (short answer)", path, iface);
             } else if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &probe)) {
                 gc_log("%s: hid: iface %u rejected (%s)", path, iface,
                        probe.why[0] ? probe.why : "not a gamepad");
@@ -918,6 +932,8 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
          * device is not remembered — the next scan reads it again while it is fresh. */
         gc_log("%s: hid: no descriptor for iface %u (read failed while it was fresh)",
                s->path, id->iface_index);
+        /* That failure belongs to this enumeration: the next scan re-reads it. */
+        hid_cache_forget(id->vid, id->pid, id->iface_index);
         if (pad_hid_may_blacklist(PAD_HID_READ_FAILED)) trial_mark(id->vid, id->pid, GC_KIND_HID);
         slot_close(s, "no HID descriptor", NULL);
         return -1;

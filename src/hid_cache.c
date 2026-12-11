@@ -63,6 +63,53 @@ int hid_cache_probe(int fd, uint16_t vid, uint16_t pid, unsigned iface,
     return n;
 }
 
+void hid_cache_put(uint16_t vid, uint16_t pid, unsigned iface, const uint8_t *d, int len) {
+    struct hid_cache_entry *e = entry_of(vid, pid, iface);
+    if (!e) { e = free_entry(); if (!e) return; e->vid = vid; e->pid = pid; e->iface = iface; }
+    if (len > 0 && d && len <= HID_DESC_MAX) {
+        memcpy(e->d, d, (size_t)len);
+        e->len = len;
+    } else {
+        e->len = -1;
+    }
+}
+
+void hid_cache_forget(uint16_t vid, uint16_t pid, unsigned iface) {
+    struct hid_cache_entry *e = entry_of(vid, pid, iface);
+    if (e) memset(e, 0, sizeof *e);
+}
+
+int hid_cache_probe_detach(int fd, uint16_t vid, uint16_t pid, unsigned iface,
+                           hid_read_fn read, void *ctx, hid_detach_fn detach,
+                           int *err1, int *err2) {
+    struct hid_cache_entry *e;
+    int n;
+
+    if (err1) *err1 = 0;
+    if (err2) *err2 = 0;
+    if (is_claimed(vid, pid, iface)) return -1;
+    if (!read) return 0;
+    e = entry_of(vid, pid, iface);
+    if (e && e->len > 0) return e->len;          /* already asked this run */
+    if (!e) {
+        e = free_entry();
+        if (!e) return 0;
+        e->vid = vid; e->pid = pid; e->iface = iface;
+    }
+    n = read(fd, iface, e->d, sizeof e->d, ctx);
+    if (n > 0 && hid_descriptor_ok(e->d, n)) { e->len = n; return n; }
+    if (err1 && n < 0) *err1 = -n;
+    /* The console's driver was seen sitting on the interface, and the control request is
+     * refused until it is off. Take it off and ask once more — one retry, never a loop. */
+    if (detach && detach(fd, iface, ctx) == 0) {
+        n = read(fd, iface, e->d, sizeof e->d, ctx);
+        if (n > 0 && hid_descriptor_ok(e->d, n)) { e->len = n; return n; }
+        if (err2 && n < 0) *err2 = -n;
+    }
+    e->len = -1;
+    return 0;
+}
+
 void hid_cache_claim(uint16_t vid, uint16_t pid, unsigned iface) {
     if (is_claimed(vid, pid, iface)) return;
     if (g_claimed_n < HID_CACHE_MAX) {

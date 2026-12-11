@@ -24,7 +24,7 @@ for t in $names; do
         test_xinput) extra="$root/src/xinput_pad.c" ;;
         test_ds4)    extra="$root/src/ds4_pad.c" ;;
         test_mapper) extra="$root/src/mapper.c"; extra="$extra -lm" ;;
-        test_hid)    extra="$root/src/hid_pad.c $root/src/pad_maps.c" ;;
+        test_hid)    extra="$root/src/hid_pad.c $root/src/pad_maps.c $root/src/hid_cache.c" ;;
         test_cache)  extra="$root/src/hid_pad.c $root/src/pad_maps.c $root/src/hid_cache.c" ;;
     esac
     # shellcheck disable=SC2086
