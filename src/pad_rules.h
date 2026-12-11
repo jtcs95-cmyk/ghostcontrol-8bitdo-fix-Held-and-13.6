@@ -98,6 +98,13 @@ static inline int pad_silence_closes(unsigned kind) {
     return kind == GC_KIND_SWITCH || kind == GC_KIND_DS4;
 }
 
+/* A device whose own report descriptor says "gamepad" needs no trial: the descriptor is
+ * the proof, and the DualShock trial would claim the interface first and leave the read
+ * endpoint answering EBUSY (arms 5, failed 20 — no reports at all). */
+static inline int pad_hid_beats_ds4(unsigned kind, int gamepad_iface) {
+    return kind == GC_KIND_DS4 && gamepad_iface >= 0;
+}
+
 /* A read that was armed and never completes is not a quiet pad, it is a dead transfer:
  * the HID slot showed `arms 1` and then `arms 0` for ever, and no packet ever arrived.
  * One second is far longer than any report interval. */

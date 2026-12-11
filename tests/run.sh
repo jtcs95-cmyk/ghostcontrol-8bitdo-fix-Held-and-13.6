@@ -9,7 +9,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 build="$here/build"
 cc="${CC:-cc}"
-cflags="-O1 -Wall -Wextra -I $root/src -I $here/shim"
+cflags="-O1 -Wall -Wextra -I $root/src -I $here/shim -DGC_TEST_DIR=\"$here\""
 
 mkdir -p "$build"
 

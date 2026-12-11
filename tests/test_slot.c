@@ -314,8 +314,19 @@ static void scenario_truncated_descriptor_is_reread(void) {
     CHECK_EQ(hid_desc_needs_reread(0, 1), 1);   /* did not parse at all */
 }
 
+/* A pad that describes itself must never go through the DualShock trial: the trial
+ * claims the interface and the read endpoint then answers EBUSY (arms 5, failed 20). */
+static void scenario_self_described_pad_skips_the_trial(void) {
+    CHECK_EQ(pad_hid_beats_ds4(GC_KIND_DS4, 0), 1);     /* DS4 by interface, gamepad found */
+    CHECK_EQ(pad_hid_beats_ds4(GC_KIND_DS4, -1), 0);    /* nothing found: keep the trial */
+    CHECK_EQ(pad_hid_beats_ds4(GC_KIND_XINPUT, 0), 0);  /* the others are decided already */
+    CHECK_EQ(pad_hid_beats_ds4(GC_KIND_SWITCH, 0), 0);
+    CHECK_EQ(pad_hid_beats_ds4(GC_KIND_HID, 0), 0);
+}
+
 int main(void) {
     scenario_hid_is_not_closed_for_silence();
+    scenario_self_described_pad_skips_the_trial();
     scenario_truncated_descriptor_is_reread();
     scenario_ds4_needs_the_format_first();
     scenario_read_armed_too_long();

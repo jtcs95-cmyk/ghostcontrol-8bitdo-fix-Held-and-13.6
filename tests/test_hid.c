@@ -696,6 +696,33 @@ static void test_detach_before_read(void) {
     CHECK_STR_HAS(pad.collections, "gamepad(0x05)");
 }
 
+/* Fixtures dumped from the console (/data/ghostpad/descs/) live in tests/fixtures/.
+ * When one is present the test uses the bytes a real device gave; when it is not, the
+ * check is skipped and says so — the repository cannot carry a console dump it never had. */
+static void test_fixture(const char *name, uint16_t vid, uint16_t pid, int want_gamepad) {
+    char path[160];
+    uint8_t d[1024];
+    FILE *f;
+    size_t n;
+    struct hid_pad pad;
+
+    snprintf(path, sizeof path, "%s/fixtures/%s", GC_TEST_DIR, name);
+    f = fopen(path, "rb");
+    if (!f) { printf("  skip %s (not dumped yet)\n", name); return; }
+    n = fread(d, 1, sizeof d, f);
+    fclose(f);
+    CHECK(n > 0);
+    CHECK_EQ(hid_parse_descriptor(d, n, vid, pid, &pad), want_gamepad);
+    if (want_gamepad) {
+        CHECK(hid_has_dx(&pad));
+        CHECK_STR_HAS(pad.collections, "gamepad(0x05)");
+    }
+}
+
+static void test_fixtures(void) {
+    test_fixture("8bitdo-dinput-145.bin", 0x2dc8, 0x3105, 1);
+}
+
 int main(void) {
     test_dinput_live_descriptor();
     test_report_id_offset();
@@ -706,6 +733,7 @@ int main(void) {
     test_keyboard_is_a_verdict();
     test_detach_before_read();
     test_shifted_answer_is_not_a_descriptor();
+    test_fixtures();
     test_hat_directions();
     test_map_table();
     test_pick_interface();

@@ -62,5 +62,7 @@ run_case "EBUSY claimed as a transfer"             src/pad_rules.h \
     'return rc == 0;' 'return 1;'
 run_case "any first interface taken"               src/hid_pad.c \
     'if (cand[i].n > 0 && cand[i].payload_bits > 0) return (int)i;' 'if (cand[i].n >= 0) return (int)i;'
+run_case "self-described pad still tried as DS4"   src/pad_rules.h \
+    'return kind == GC_KIND_DS4 && gamepad_iface >= 0;' 'return 0;'
 run_case "read failure blacklists the device"      src/pad_rules.h \
     'return reason == PAD_HID_NO_GAMEPAD;' 'return 1;'

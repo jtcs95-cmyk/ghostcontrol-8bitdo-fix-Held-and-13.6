@@ -247,6 +247,7 @@ struct slot {
     long last_rx, last_inject, retry_at;
     long arm_at, rearm_at;           /* when the IN transfer was armed, when it was last redone */
     long reap_at;                    /* last time a stale completion was reaped */
+    int last_arm_err;                /* errno of the last failed arming, for the 5 s line */
     long announce_at;                /* "Press Xbox to connect", held back a second */
     int swallow_guide;               /* the Xbox press that made the pad is not sent again */
     long dev_mtime, mtime_check;     /* the node re-enumerates between adapter modes */
@@ -758,15 +759,22 @@ static int slot_read(struct slot *s) {
          * is the state the HID slot sat in (arms 6, failed 24). Take the completion,
          * then arm once more in the same pass. */
         if (!read_arm_took(r)) {
+            int busy = errno;
             struct usb_fs_complete c = { .ep_index = 0 };
+            struct usb_fs_stop stop0 = { .ep_index = 0 };
             ioctl(s->fd, USB_FS_COMPLETE, &c);
+            ioctl(s->fd, USB_FS_STOP, &stop0);      /* whatever the kernel kept, drop it */
+            s->last_arm_err = busy;
+            r = ioctl(s->fd, USB_FS_START, &st);
+            if (!read_arm_took(r)) {
+                s->last_arm_err = errno;
+                return 0;
+            }
             if (!s->reap_at || now - s->reap_at >= 1000) {
                 s->reap_at = now;
-                gc_log("%s: %s: stale completion reaped, arming again", s->path,
-                       kind_tag(s->id.kind));
+                gc_log("%s: %s: read start busy (errno %d), stopped and re-armed",
+                       s->path, kind_tag(s->id.kind), busy);
             }
-            r = ioctl(s->fd, USB_FS_START, &st);
-            if (!read_arm_took(r)) return 0;
         }
         s->in_pending = 1;
         s->arm_at = now;
@@ -1207,6 +1215,17 @@ static int open_controller(const char *path, struct gc_usb_identity *id) {
     /* Still untouched: this is the only window in which a HID node answers
      * GET_DESCRIPTOR. Read every interface's descriptor here, once per enumeration. */
     scan_hid_ifaces(path, fd, id);
+    /* If that descriptor says "gamepad", this device is a HID pad and nothing else: the
+     * DualShock trial would claim the interface first and leave the read endpoint dead. */
+    {
+        int gp = hid_iface_get(id->vid, id->pid);
+        if (pad_hid_beats_ds4(id->kind, gp)) {
+            gc_log("%s: %s described itself as a gamepad, taken as HID (no DS4 trial)",
+                   path, "device");
+            id->kind = GC_KIND_HID;
+            id->iface_index = (unsigned)gp;
+        }
+    }
     iface = (int)id->iface_index;
     if (ioctl(fd, USB_IFACE_DRIVER_DETACH, &iface) != 0) {
         /* The scan may have taken the driver off already; there is nothing to detach
@@ -1498,8 +1517,8 @@ static int slot_poll(struct slot *s, long now) {
     if (s->id.kind == GC_KIND_HID) {
         if (!s->hid_rx_at) s->hid_rx_at = now + 5000;
         else if (now >= s->hid_rx_at) {
-            gc_log("%s: hid: reports %u in last 5s (arms %u, failed %u)", s->path,
-                   s->hid_rx, s->hid_arms, s->hid_arm_fail);
+            gc_log("%s: hid: reports %u in last 5s (arms %u, failed %u, last errno %d)",
+                   s->path, s->hid_rx, s->hid_arms, s->hid_arm_fail, s->last_arm_err);
             s->hid_rx = s->hid_arms = s->hid_arm_fail = 0;
             s->hid_rx_at = now + 5000;
         }
