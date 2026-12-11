@@ -246,6 +246,7 @@ struct slot {
     int gone;                        /* bus reads in a row: turned off or no such device */
     long last_rx, last_inject, retry_at;
     long arm_at, rearm_at;           /* when the IN transfer was armed, when it was last redone */
+    long reap_at;                    /* last time a stale completion was reaped */
     long announce_at;                /* "Press Xbox to connect", held back a second */
     int swallow_guide;               /* the Xbox press that made the pad is not sent again */
     long dev_mtime, mtime_check;     /* the node re-enumerates between adapter modes */
@@ -752,10 +753,21 @@ static int slot_read(struct slot *s) {
         }
         s->first_arm = 0;
         if (r != 0 && errno != EBUSY) return -1;
-        /* EBUSY is not our transfer: the kernel kept the old one, whose completion has
-         * already been taken. Claiming a transfer here is what left the slot with
-         * `arms 0` and no reports at all. */
-        if (!read_arm_took(r)) return 0;
+        /* EBUSY is not our transfer: the kernel kept the old one. Its completion is
+         * still queued, and until it is reaped every arming answers EBUSY again — that
+         * is the state the HID slot sat in (arms 6, failed 24). Take the completion,
+         * then arm once more in the same pass. */
+        if (!read_arm_took(r)) {
+            struct usb_fs_complete c = { .ep_index = 0 };
+            ioctl(s->fd, USB_FS_COMPLETE, &c);
+            if (!s->reap_at || now - s->reap_at >= 1000) {
+                s->reap_at = now;
+                gc_log("%s: %s: stale completion reaped, arming again", s->path,
+                       kind_tag(s->id.kind));
+            }
+            r = ioctl(s->fd, USB_FS_START, &st);
+            if (!read_arm_took(r)) return 0;
+        }
         s->in_pending = 1;
         s->arm_at = now;
     }
@@ -933,6 +945,12 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
             } else if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &probe)) {
                 gc_log("%s: hid: iface %u rejected (%s)", path, iface,
                        probe.why[0] ? probe.why : "not a gamepad");
+            } else if (hid_desc_needs_reread(1, hid_has_dx(&probe))) {
+                /* Parsed, but with no X axis: the middle of the answer was garbage.
+                 * Drop it, so the next scan asks again instead of keeping a broken map. */
+                gc_log("%s: hid: iface %u: descriptor looks truncated (no X axis), will re-read",
+                       path, iface);
+                hid_cache_forget(id->vid, id->pid, iface);
             } else {
                 gc_log("%s: hid: descriptor cached %d bytes (iface %u, %s)", path,
                        ce->len, iface, probe.collections[0] ? probe.collections : "gamepad");

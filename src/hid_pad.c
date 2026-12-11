@@ -219,6 +219,13 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
     return 1;
 }
 
+int hid_has_dx(const struct hid_pad *pad) {
+    if (!pad) return 0;
+    for (unsigned i = 0; i < pad->n; i++)
+        if (pad->fields[i].usage_page == 0x0001 && pad->fields[i].usage == 0x30) return 1;
+    return 0;
+}
+
 int hid_pick_interface(const struct hid_pad *cand, unsigned n) {
     for (unsigned i = 0; i < n; i++)
         if (cand[i].n > 0 && cand[i].payload_bits > 0) return (int)i;

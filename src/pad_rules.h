@@ -113,6 +113,12 @@ static inline int read_arm_took(int rc) {
     return rc == 0;
 }
 
+/* A HID descriptor that parsed but has no X axis is a truncated read, not a pad: the
+ * console returned 145 bytes whose middle was garbage and the gamepad lost every axis. */
+static inline int hid_desc_needs_reread(int parsed, int has_dx) {
+    return !parsed || !has_dx;
+}
+
 /* Liveness of the slot itself: the device is gone when reads fail or the node
  * disappears, never because no NEW report arrived. */
 static inline int pad_alive(int read_error, int node_gone) {

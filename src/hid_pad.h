@@ -74,6 +74,10 @@ int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
  * the pad, so the choice is a rule, not a guess in the caller. */
 int hid_pick_interface(const struct hid_pad *cand, unsigned n);
 
+/* 1 when the table has a Generic Desktop X axis: a gamepad without one means the
+ * descriptor read was cut short (the console answered 145 bytes with garbage inside). */
+int hid_has_dx(const struct hid_pad *pad);
+
 /* Text for the log: "A=b1 B=b2 X=b4 …" and "X=0..1023 Y=… LT=… hat=0..7". Both
  * return the buffer, which is never NULL for a parsed pad. */
 const char *hid_map_text(const struct hid_pad *pad, char *buf, size_t len);

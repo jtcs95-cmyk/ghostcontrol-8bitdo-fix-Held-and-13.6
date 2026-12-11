@@ -306,8 +306,17 @@ static void scenario_ds4_needs_the_format_first(void) {
     CHECK_EQ(m.made, 1);
 }
 
+/* A descriptor that did not parse, or parsed without an X axis, is a bad read: the HID
+ * slot got 145 bytes with garbage inside and a map of hat + triggers only. */
+static void scenario_truncated_descriptor_is_reread(void) {
+    CHECK_EQ(hid_desc_needs_reread(1, 1), 0);   /* parsed, X present: use it */
+    CHECK_EQ(hid_desc_needs_reread(1, 0), 1);   /* parsed, no X: read again */
+    CHECK_EQ(hid_desc_needs_reread(0, 1), 1);   /* did not parse at all */
+}
+
 int main(void) {
     scenario_hid_is_not_closed_for_silence();
+    scenario_truncated_descriptor_is_reread();
     scenario_ds4_needs_the_format_first();
     scenario_read_armed_too_long();
     scenario_xinput_has_no_trial();
