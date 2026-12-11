@@ -449,8 +449,15 @@ static int pad_create(struct slot *s) {
     }
     klog_read(s, kfd, 2000, 0, 300);       /* older ids are not ours */
     struct { int32_t size, user; int32_t pad[6]; } param = { sizeof(param), 1, {0} };
+    long t0 = now_ms();
     int ret = scePadVirtualDeviceAddDevice(&param, 3 /* DualSense */);
+    /* Every step is timed: making a pad took seconds on the console and the user saw
+     * nothing in between, which reads as "it does not work". */
+    gc_log("%s: pad_create: add device -> 0x%08x after %ld ms", s->path, (unsigned)ret,
+           now_ms() - t0);
     uint64_t id = klog_read(s, kfd, 5000, 1, 0);
+    gc_log("%s: pad_create: id 0x%llx after %ld ms", s->path, (unsigned long long)id,
+           now_ms() - t0);
     close(kfd);
     if (!id) {
         s->lost = 1;
