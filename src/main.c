@@ -1345,7 +1345,8 @@ static int dialog_may_be_open(long now) {
 static void maybe_create_pad(struct slot *s, long now) {
     uint32_t mask = ops_of(s->id.kind)->make_mask;
     int clear_wait = 0;
-    const char *why = pad_block_reason(s->wait_release, s->in.buttons, mask, s->lost,
+    int trial = s->id.kind == GC_KIND_DS4 && s->trial_until != 0;
+    const char *why = pad_block_reason(s->wait_release, s->in.buttons, mask, s->lost, trial,
                                        g_in_console, now, s->retry_at,
                                        dialog_may_be_open(now), &clear_wait);
     if (clear_wait) s->wait_release = 0;

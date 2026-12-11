@@ -29,6 +29,8 @@ struct sim {
     int have_state, seen, ok, wait_release, lost;
     long made_at, retry_at, why_at;
     int closed, made, blacklisted;
+    int trial;               /* DualShock 4: the format is not proved yet */
+    int blocked;             /* a reason said no */
 };
 
 static void sim_reset(struct sim *m) {
@@ -49,11 +51,11 @@ static void sim_report_mask(struct sim *m, uint32_t mask, uint32_t buttons, long
     m->have_state = 1;
     if (m->pad >= 0) return;                     /* already there */
     int clear = 0;
-    const char *why = pad_block_reason(m->wait_release, buttons, mask, m->lost, 0, now,
+    const char *why = pad_block_reason(m->wait_release, buttons, mask, m->lost, m->trial, 0, now,
                                        m->retry_at, pad_dialog_open(m->pad, m->made_at, now),
                                        &clear);
     if (clear) m->wait_release = 0;
-    if (why) { if (pad_should_log(m->why_at, now)) m->why_at = now; return; }
+    if (why) { m->blocked++; if (pad_should_log(m->why_at, now)) m->why_at = now; return; }
     m->pad = 0x1234;
     m->made_at = now;
     m->made++;
@@ -168,13 +170,13 @@ static void scenario_dialog_not_forever(void) {
 static void scenario_every_exit_is_named(void) {
     int clear = 0;
     const char *r[7];
-    r[0] = pad_block_reason(1, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 100, 0, 0, &clear);
-    r[1] = pad_block_reason(0, GI_BIT(GI_A), MASK_XINPUT, 0, 0, 100, 0, 0, &clear);
-    r[2] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 1, 0, 100, 0, 0, &clear);
-    r[3] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 1, 100, 0, 0, &clear);
-    r[4] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 100, 500, 0, &clear);
-    r[5] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 5000, 0, 1, &clear);
-    r[6] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 5000, 0, 0, &clear);
+    r[0] = pad_block_reason(1, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 0, 100, 0, 0, &clear);
+    r[1] = pad_block_reason(0, GI_BIT(GI_A), MASK_XINPUT, 0, 0, 0, 100, 0, 0, &clear);
+    r[2] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 1, 0, 0, 100, 0, 0, &clear);
+    r[3] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 1, 100, 0, 0, &clear);
+    r[4] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 0, 100, 500, 0, &clear);
+    r[5] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 0, 5000, 0, 1, &clear);
+    r[6] = pad_block_reason(0, GI_BIT(GI_XBOX), MASK_XINPUT, 0, 0, 0, 5000, 0, 0, &clear);
     for (int i = 0; i < 6; i++) CHECK(r[i] != 0);
     CHECK(r[6] == 0);                                  /* this one goes ahead */
     CHECK_STR(r[0], "wait_release");
@@ -270,8 +272,43 @@ static void scenario_read_armed_too_long(void) {
     CHECK_EQ(read_arm_took(-2), 0);
 }
 
+/* The DualShock 4 kind is guessed from the interface, so the pad may not exist until the
+ * format is proved: on the console a pad was made at 18:18:54 and `not a DS4 (format)`
+ * came four seconds later — in between, the console got a pad whose reports we threw
+ * away, which is what "random inputs" looked like. */
+static void scenario_ds4_needs_the_format_first(void) {
+    uint32_t mask = 0xffffffffu;
+    int clear = 0;
+    const char *why;
+
+    /* trial running, a button is pressed: still no pad */
+    why = pad_block_reason(0, GI_BIT(GI_A), mask, 0, 1, 0, 1000, 0, 0, &clear);
+    CHECK(why != 0);
+    CHECK_STR(why, "format not confirmed");
+
+    /* format proved (trial cleared), same press: nothing in the way */
+    why = pad_block_reason(0, GI_BIT(GI_A), mask, 0, 0, 0, 1000, 0, 0, &clear);
+    CHECK(why == 0);
+
+    /* the other kinds are unaffected by the trial flag */
+    CHECK(pad_block_reason(0, GI_BIT(GI_A), mask, 0, 0, 0, 1000, 0, 0, &clear) == 0);
+    CHECK_STR(pad_block_reason(0, 0, mask, 0, 0, 0, 1000, 0, 0, &clear), "no button");
+
+    /* and through the simulator main.c uses: no pad while the trial is on */
+    struct sim m;
+    sim_reset(&m);
+    m.trial = 1;
+    sim_report_mask(&m, MASK_XINPUT, GI_BIT(GI_XBOX), 1000, 2000);
+    CHECK_EQ(m.made, 0);
+    CHECK_EQ(m.blocked, 1);
+    m.trial = 0;
+    sim_report_mask(&m, MASK_XINPUT, GI_BIT(GI_XBOX), 1000, 0);
+    CHECK_EQ(m.made, 1);
+}
+
 int main(void) {
     scenario_hid_is_not_closed_for_silence();
+    scenario_ds4_needs_the_format_first();
     scenario_read_armed_too_long();
     scenario_xinput_has_no_trial();
     scenario_ds4_trial();

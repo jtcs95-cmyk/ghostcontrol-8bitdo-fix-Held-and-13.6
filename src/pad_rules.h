@@ -22,8 +22,9 @@ static inline int pad_dialog_open(int pad, long made_at, long now) {
 /* NULL: go ahead and make the pad. Otherwise a short reason for the log.
  * *clear_wait_release is set when the flag has done its job and may be dropped. */
 static inline const char *pad_block_reason(int wait_release, uint32_t buttons, uint32_t make_mask,
-                                           int lost, int in_console, long now, long retry_at,
-                                           int dialog_open, int *clear_wait_release) {
+                                           int lost, int trial, int in_console, long now,
+                                           long retry_at, int dialog_open,
+                                           int *clear_wait_release) {
     if (clear_wait_release) *clear_wait_release = 0;
     if (wait_release) {
         if (buttons) return "wait_release";
@@ -31,6 +32,11 @@ static inline const char *pad_block_reason(int wait_release, uint32_t buttons, u
         return "no button";          /* released, but nothing pressed since */
     }
     if (lost) return "lost";
+    /* Taken on trial (the DualShock 4 path, where the kind is guessed from the
+     * interface): until three reports have proved the format, a pad must not exist.
+     * Creating one early is what produced the junk presses — the console got a pad
+     * whose reports we then refused to decode. */
+    if (trial) return "format not confirmed";
     if (in_console) return "in console";
     if (!(buttons & make_mask)) return "no button";
     if (retry_at && now < retry_at) return "retry";
