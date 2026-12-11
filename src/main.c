@@ -1019,6 +1019,19 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
         slot_close(s, "no HID descriptor", NULL);
         return -1;
     }
+    /* Take the interface away from the console's HID driver once more, right before the
+     * endpoints are used, and say what both steps answered: an EBUSY on every arming
+     * (errno 16, one report per five seconds) means somebody still holds the interface.
+     * This SDK has no separate claim ioctl — the claim is the endpoint open that follows
+     * this in slot_open, so a detach that answers EINVAL/ENODEV leaves us with a busy
+     * endpoint and nothing to claim. */
+    {
+        int di = (int)id->iface_index;
+        int drc = ioctl(fd, USB_IFACE_DRIVER_DETACH, &di);
+        int derr = drc == 0 ? 0 : errno;
+        gc_log("%s: hid: iface %u detached (rc %d, errno %d), endpoints opened next",
+               s->path, id->iface_index, drc, derr);
+    }
     gc_log("%s: hid: using cached descriptor %d bytes (iface %u)", s->path, ce->len,
            id->iface_index);
     if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &s->hid)) {
@@ -1118,7 +1131,7 @@ static const struct pad_ops g_ops[] = {
     { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
     /* Any other pad that describes itself: any button makes the pad, because we do
      * not know the layout well enough to insist on Guide. */
-    { "HID controller",       open_hid,     parse_hid,      0xffffffffu, 0, 0, 0 },   /* GC_KIND_HID */
+    { "HID controller",       open_hid,     parse_hid,      0xffffffffu, 1, 0, 0 },   /* GC_KIND_HID */
 };
 static const struct pad_ops *ops_of(unsigned kind) {
     return kind < sizeof g_ops / sizeof g_ops[0] ? &g_ops[kind] : &g_ops[0];
