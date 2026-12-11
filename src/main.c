@@ -1571,7 +1571,11 @@ static void maybe_create_pad(struct slot *s, long now) {
     }
     if (pad_create(s) != 0) { s->retry_at = now_ms() + 10000; return; }
     long after = now_ms();
-    s->swallow_guide = 1;                  /* the press that made it is not sent again */
+    /* Only the actual Xbox press that made the pad is swallowed. For a HID pad any
+     * button makes it (make_mask is 'any'), and swallowing the Guide unconditionally
+     * ate the first Xbox press afterward — which read as 'the Xbox button does not
+     * work'. Swallow the maker press, nothing else. */
+    s->swallow_guide = (s->in.buttons & GI_BIT(GI_XBOX)) != 0;
     s->last_rx = after;                    /* not polled while its pad was made */
     notify((int)(s - g_slots) + 1, "Connected\n%s", type_line(s));
 }
