@@ -245,7 +245,8 @@ struct slot {
     long made_at;                    /* the bus is not asked about a pad younger than 3 s */
     int gone;                        /* bus reads in a row: turned off or no such device */
     long last_rx, last_inject, retry_at;
-    long arm_at, rearm_at;           /* when the IN transfer was armed, when it was last redone */
+    long arm_at;                     /* when the IN transfer was armed */
+    long stop_at;                    /* when the IN endpoint was stopped after a refusal */
     long reap_at;                    /* last time a stale completion was reaped */
     int last_arm_err;                /* errno of the last failed arming, for the 5 s line */
     int arm_fail_streak;             /* armings refused in a row: the console took the interface back */
@@ -256,7 +257,6 @@ struct slot {
     long why_at;                     /* when the last "pad not made" line was said */
     unsigned ds4_ok;                 /* DualShock 4: valid reports in a row */
     unsigned ds4_seen;               /* DualShock 4: reports seen at all during the trial */
-    int first_arm;                   /* the first arming after open aborts a stale transfer */
     int wait_release;                /* turned off from the console's menu: a new pad only after the release */
     struct gc_combo combo;
     char ident[48];                  /* stable controller id, file name of its settings */
@@ -725,19 +725,12 @@ static const char *kind_tag(unsigned kind) {
 static int slot_read(struct slot *s) {
     struct usb_fs_endpoint *ep = &s->eps[0];
     long now = now_ms();
-    /* An armed transfer that never completes must not keep the slot silent for ever:
-     * stop it and arm a fresh one. This is the only rule added for that case. */
-    if (read_arm_is_dead(s->in_pending, s->arm_at, now)) {
-        struct usb_fs_stop stop = { .ep_index = 0 };
-        ioctl(s->fd, USB_FS_STOP, &stop);
-        s->in_pending = 0;
-        if (!s->rearm_at || now - s->rearm_at >= 1000) {
-            s->rearm_at = now;
-            gc_log("%s: %s: read re-armed after %ld ms", s->path, kind_tag(s->id.kind),
-                   now - s->arm_at);
-        }
-    }
-    if (!s->in_pending) {
+    /* An armed transfer is left alone however long it sits there: a pad that sends only
+     * on change keeps it queued until the next press, and that press completes it. The
+     * one-second stop-and-rearm that used to live here cancelled exactly that transfer
+     * and then failed to re-arm it — `read re-armed after 1001 ms` for ever, and a pad
+     * that did nothing on every button. */
+    if (!s->in_pending && read_may_arm(s->stop_at, now)) {
         struct usb_fs_start st = { .ep_index = 0 };
         s->bufp[0] = s->buf; s->lenv[0] = sizeof(s->buf);
         ep->ppBuffer = s->bufp; ep->pLength = s->lenv;
@@ -745,45 +738,33 @@ static int slot_read(struct slot *s) {
         int r = ioctl(s->fd, USB_FS_START, &st);
         if (s->id.kind == GC_KIND_HID && r == 0) s->hid_arms++;
         if (s->id.kind == GC_KIND_HID && r != 0) s->hid_arm_fail++;
-        if (r != 0 && errno == EBUSY && s->first_arm) {
-            /* EBUSY on the very first arming is not a transfer of ours: it is the one
-             * the dead instance left behind. Abort it and try once more. */
-            struct usb_fs_stop stop = { .ep_index = 0 };
-            ioctl(s->fd, USB_FS_STOP, &stop);
-            r = ioctl(s->fd, USB_FS_START, &st);
-            if (r == 0) gc_log("%s: stale transfer on 0x%02x cleared", s->path, s->id.in_ep);
-        }
-        s->first_arm = 0;
-        if (r != 0 && errno != EBUSY) return -1;
-        /* EBUSY is not our transfer: the kernel kept the old one. Its completion is
-         * still queued, and until it is reaped every arming answers EBUSY again — that
-         * is the state the HID slot sat in (arms 6, failed 24). Take the completion,
-         * then arm once more in the same pass. */
         if (!read_arm_took(r)) {
+            if (errno != EBUSY) return -1;
+            /* EBUSY is not our transfer: the kernel kept the old one, and until its
+             * completion is reaped every arming answers EBUSY again. Take that
+             * completion, stop the endpoint, and let a later pass arm once the settle
+             * is over — arming in the same pass as the stop answers EBUSY. */
             int busy = errno;
             struct usb_fs_complete c = { .ep_index = 0 };
             struct usb_fs_stop stop0 = { .ep_index = 0 };
-            ioctl(s->fd, USB_FS_COMPLETE, &c);
-            ioctl(s->fd, USB_FS_STOP, &stop0);      /* whatever the kernel kept, drop it */
+            if (ioctl(s->fd, USB_FS_COMPLETE, &c) == 0 && c.ep_index != 0) s->in_done = 1;
+            ioctl(s->fd, USB_FS_STOP, &stop0);  /* whatever the kernel kept, drop it */
+            s->stop_at = now ? now : 1;
             s->last_arm_err = busy;
-            r = ioctl(s->fd, USB_FS_START, &st);
-            if (!read_arm_took(r)) {
-                s->last_arm_err = errno;
-                /* Four refusals in a row: the console's own driver has the interface
-                 * again. Closing the slot makes the scan detach and claim it afresh,
-                 * which is the only thing that worked. Re-arming for ever is what
-                 * left the pad silent with a live-looking log. */
-                if (++s->arm_fail_streak >= 4) return -3;
-                return 0;
-            }
-            s->arm_fail_streak = 0;
+            /* Four refusals in a row: the console's own driver has the interface again.
+             * Closing the slot makes the scan detach and claim it afresh, which is the
+             * only thing that worked. Re-arming for ever is what left the pad silent
+             * with a live-looking log. */
+            if (++s->arm_fail_streak >= 4) return -3;
             if (!s->reap_at || now - s->reap_at >= 1000) {
                 s->reap_at = now;
-                gc_log("%s: %s: read start busy (errno %d), stopped and re-armed",
-                       s->path, kind_tag(s->id.kind), busy);
+                gc_log("%s: %s: read start busy (errno %d), completion reaped, arming after %d ms",
+                       s->path, kind_tag(s->id.kind), busy, READ_SETTLE_MS);
             }
+            return 0;
         }
         s->arm_fail_streak = 0;
+        s->stop_at = 0;
         s->in_pending = 1;
         s->arm_at = now;
     }
@@ -826,10 +807,28 @@ static int pad_send(struct slot *s, const void *data, uint32_t len) {
     void *bufs[1] = { (void *)data };
     uint32_t lens[1] = { len };
     struct usb_fs_start st = { .ep_index = 1 };
-    int spins = 32;
+    int spins = 32, mine = 0;
     ep->ppBuffer = bufs; ep->pLength = lens; ep->nFrames = 1;
     ep->timeout = 150; ep->flags = 0; ep->aFrames = 0; ep->status = 0;
-    if (ioctl(s->fd, USB_FS_START, &st) != 0 && errno != EBUSY) return -ENODEV;
+    if (ioctl(s->fd, USB_FS_START, &st) == 0) {
+        mine = 1;
+    } else if (errno == EBUSY) {
+        /* The endpoint still holds a transfer from an earlier write or from the
+         * console's own driver. Its completion has to be collected and the endpoint
+         * stopped before the packet can be queued at all; without this the write took
+         * that stale completion and reported success (errno 16) while the packet never
+         * left — the XInput start packet that was never sent. */
+        struct usb_fs_complete c = { .ep_index = 1 };
+        struct usb_fs_stop stop = { .ep_index = 1 };
+        if (ioctl(s->fd, USB_FS_COMPLETE, &c) == 0 && c.ep_index == 0) s->in_done = 1;
+        ioctl(s->fd, USB_FS_STOP, &stop);
+        usleep(READ_SETTLE_MS * 1000);
+        if (ioctl(s->fd, USB_FS_START, &st) != 0) return -EBUSY;
+        mine = 1;
+    } else {
+        return -ENODEV;
+    }
+    if (!write_owns_completion(mine)) return -EBUSY;
     while (spins-- > 0) {
         struct usb_fs_complete c = { .ep_index = 1 };
         if (ioctl(s->fd, USB_FS_COMPLETE, &c) == 0) {
@@ -893,7 +892,17 @@ static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id,
      * the console: 749 reports a second with it, zero without). LED-off and the
      * motors frame must never be sent — the dongle goes mute after LED-off. */
     if (s->out_open) {
-        int w = pad_send(s, led, sizeof led);
+        int w = -EBUSY;
+        /* pad_send reaps a stale completion and stops the endpoint before it queues the
+         * packet, so one refusal here means the endpoint was still not free; two more
+         * tries a moment apart cover the claim settling. The dongle stays mute until
+         * this packet lands, and a mute dongle is what X-input looked like: no report,
+         * a slot closed every few seconds. */
+        for (int i = 0; i < 3; i++) {
+            if (i) nap(s, 40);
+            w = pad_send(s, led, sizeof led);
+            if (w == 0) break;
+        }
         /* The dongle stays mute without this packet, so its outcome is worth a line:
          * a refused write explains silence better than any guess. */
         gc_log("%s: xinput: start packet 3 bytes -> %d (errno %d)", s->path, w, errno);
@@ -1154,7 +1163,7 @@ static const struct pad_ops g_ops[] = {
     { "DualShock 4",          open_ds4,     parse_ds4,      GI_BIT(GI_XBOX),                 0, 0, 0 },   /* GC_KIND_DS4 */
     /* Guide may be missing on some XInput pads, so Start makes the pad too. Nothing else
      * does: A, B or a stick after a log-out must not bring it back. */
-    { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
+    { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 1, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
     /* Any other pad that describes itself: any button makes the pad, because we do
      * not know the layout well enough to insist on Guide. */
     { "HID controller",       open_hid,     parse_hid,      0xffffffffu, 1, 0, 0 },   /* GC_KIND_HID */
@@ -1367,11 +1376,11 @@ static int slot_open(struct slot *s, const char *path) {
     {
         /* A previous run of this payload can be killed without releasing its read, and
          * then a transfer sits in the kernel for ever: it never completes and every
-         * arming answers EBUSY. Abort whatever is queued before we arm our own. */
+         * arming answers EBUSY. Abort whatever is queued before we arm our own; the
+         * arming itself reaps anything that survived (slot_read). */
         struct usb_fs_stop stop_in = { .ep_index = 0 }, stop_out = { .ep_index = 1 };
         ioctl(fd, USB_FS_STOP, &stop_in);
         if (s->out_open) ioctl(fd, USB_FS_STOP, &stop_out);
-        s->first_arm = 1;
     }
     long now = now_ms();
     if (ops->open && ops->open(s, fd, &id, now) != 0) return -1;

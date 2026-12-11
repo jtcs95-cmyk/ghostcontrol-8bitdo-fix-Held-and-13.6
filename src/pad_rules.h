@@ -105,12 +105,19 @@ static inline int pad_hid_beats_ds4(unsigned kind, int gamepad_iface) {
     return kind == GC_KIND_DS4 && gamepad_iface >= 0;
 }
 
-/* A read that was armed and never completes is not a quiet pad, it is a dead transfer:
- * the HID slot showed `arms 1` and then `arms 0` for ever, and no packet ever arrived.
- * One second is far longer than any report interval. */
-#define READ_ARM_DEAD_MS 1000
-static inline int read_arm_is_dead(int pending, long arm_at, long now) {
-    return pending && arm_at != 0 && now - arm_at > READ_ARM_DEAD_MS;
+/* A read that is armed is never torn down for being old. A pad that sends only on change
+ * keeps its transfer queued until the next press, and that press is what completes it;
+ * stopping it after a second cancelled the only transfer a press could land in, and the
+ * restart in the same pass answered EBUSY. The D-input run on the console is exactly
+ * that: `read re-armed after 1001 ms` for ever, arms 7 failed 6, two reports and no
+ * more — a pad that reads as dead while every button works.
+ *
+ * A transfer the kernel kept from an earlier arming is a different case: START answers
+ * EBUSY, its completion is reaped, the endpoint is stopped, and the next arming waits
+ * READ_SETTLE_MS. Arming in the same pass as the stop answers EBUSY again. */
+#define READ_SETTLE_MS 20
+static inline int read_may_arm(long stopped_at, long now) {
+    return stopped_at == 0 || now - stopped_at >= READ_SETTLE_MS;
 }
 
 /* USB_FS_START is the only thing that hands us a transfer. EBUSY means the kernel kept
@@ -118,6 +125,15 @@ static inline int read_arm_is_dead(int pending, long arm_at, long now) {
  * for a completion that was already delivered. */
 static inline int read_arm_took(int rc) {
     return rc == 0;
+}
+
+/* USB_FS_COMPLETE reports whichever endpoint finished, and a completion left over from
+ * an earlier transfer is reported just the same. Only a START that returned 0 gave us a
+ * transfer we own, so only then does a completion say anything about the packet we just
+ * queued: on the console a start packet reported `-> 0 (errno 16)` — the write took
+ * somebody else's completion and the packet never left the host. */
+static inline int write_owns_completion(int start_ok) {
+    return start_ok == 1;
 }
 
 /* A HID descriptor that parsed but has no X axis is a truncated read, not a pad: the

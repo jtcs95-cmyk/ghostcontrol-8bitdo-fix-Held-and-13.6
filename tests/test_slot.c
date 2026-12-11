@@ -255,18 +255,33 @@ static void scenario_hid_is_not_closed_for_silence(void) {
     CHECK_EQ(pad_silence_closes(GC_KIND_DS4), 1);
 }
 
-/* The read that was armed and never completed: after a second it is a dead transfer and
- * has to be stopped and re-armed. `arms 1` then `arms 0` for ever was exactly this. */
-static void scenario_read_armed_too_long(void) {
-    long now = 100000;
-    CHECK_EQ(read_arm_is_dead(1, now - 500, now), 0);      /* half a second: alive */
-    CHECK_EQ(read_arm_is_dead(1, now - 999, now), 0);
-    CHECK_EQ(read_arm_is_dead(1, now - 1001, now), 1);     /* dead: stop and re-arm */
-    CHECK_EQ(read_arm_is_dead(0, now - 5000, now), 0);     /* nothing armed, nothing to do */
-    CHECK_EQ(read_arm_is_dead(1, 0, now), 0);              /* never marked: leave it */
+/* A read that is armed stays armed however long it waits: a pad that sends only on change
+ * completes it on the next press, and that press is the report. The D-input run on the
+ * console showed what the old one-second stop-and-rearm did — `read re-armed after
+ * 1001 ms` every second, `arms 7 failed 6`, two reports in the first second, none after
+ * — while the user pressed every button and the pad stayed dead. */
+static void scenario_armed_read_is_left_alone(void) {
+    /* The settle gate is the only thing that holds an arming back, and only after a
+     * stop: a START that answers EBUSY in the same pass as the stop answers EBUSY on
+     * every pass. */
+    CHECK_EQ(read_may_arm(0, 100000), 1);                        /* never stopped: arm */
+    CHECK_EQ(read_may_arm(100000, 100000), 0);                   /* the stop, same ms */
+    CHECK_EQ(read_may_arm(100000, 100000 + READ_SETTLE_MS - 1), 0);
+    CHECK_EQ(read_may_arm(100000, 100000 + READ_SETTLE_MS), 1);   /* settle over: arm */
+    /* a long wait is not a dead transfer: nothing here turns age into a stop */
+    CHECK_EQ(read_may_arm(0, 100000 + 60 * 1000), 1);
+    /* An unarmed slot does not wait for a settle. */
+    CHECK_EQ(read_may_arm(0, 5), 1);
+}
 
-    /* A START that answered EBUSY did not give us a transfer: in_pending must stay 0,
-     * or the slot waits for a completion that was already delivered. */
+/* Only a START that returned 0 gave us a transfer, so only then is a completion the
+ * answer to our own packet. On the console the XInput start packet reported
+ * `-> 0 (errno 16)` and never left the host: the completion belonged to the transfer
+ * the kernel had kept, and the write took it as its own. */
+static void scenario_a_write_needs_its_own_transfer(void) {
+    CHECK_EQ(write_owns_completion(1), 1);
+    CHECK_EQ(write_owns_completion(0), 0);
+    /* a refused START hands out no transfer either */
     CHECK_EQ(read_arm_took(0), 1);
     CHECK_EQ(read_arm_took(-1), 0);
     CHECK_EQ(read_arm_took(-2), 0);
@@ -364,7 +379,8 @@ int main(void) {
     scenario_node_backoff();
     scenario_truncated_descriptor_is_reread();
     scenario_ds4_needs_the_format_first();
-    scenario_read_armed_too_long();
+    scenario_armed_read_is_left_alone();
+    scenario_a_write_needs_its_own_transfer();
     scenario_xinput_has_no_trial();
     scenario_ds4_trial();
     scenario_hid_and_xinput_together();
