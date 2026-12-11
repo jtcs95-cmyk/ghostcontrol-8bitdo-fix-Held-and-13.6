@@ -168,7 +168,7 @@ The payload keeps running until the console reboots. Add it to your loader's aut
 
 1. Plug the adapter into the PS5 and pair your controller with it as usual.
 2. Put the adapter in **Switch mode: hold View + LB for 3 seconds.**
-3. *"GhostControl · Controller 1 — Press Xbox to connect"* → press Xbox → *"Connected"*.
+3. *"GhostControl · Controller 1 — Press Xbox to connect"* → press Xbox → *"Connected"*, with the type we recognised under it (`XInput controller · 2dc8:3106`, or `HID controller · 045e:0b4e · map from descriptor` for a pad that described itself).
 
 Your 8BitDo profile (toggled with LB + RB + L3 + R3) works as usual; see [Button mapping](#button-mapping) about stick inversion.
 
@@ -176,7 +176,7 @@ Your 8BitDo profile (toggled with LB + RB + L3 + R3) works as usual; see [Button
 
 ### Wired Xbox pad
 
-Plug it into any USB port. You get *"GhostControl · Controller N — Press Xbox to connect"*, then press the Xbox button.
+Plug it into any USB port. You get *"GhostControl · Controller N — Press Xbox to connect"*, then press the Xbox button; the toast that follows names the controller type and its id.
 
 ### More players
 

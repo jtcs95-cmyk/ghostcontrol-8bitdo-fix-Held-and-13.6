@@ -845,8 +845,18 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
         slot_close(s, "not a gamepad", NULL);
         return -1;
     }
-    gc_log("%s: HID %04x:%04x: %u fields, report id %u", s->path, id->vid, id->pid,
-           s->hid.n, s->hid.report_id);
+    {
+        unsigned axes = 0, buttons = 0, hat = 0;
+        for (unsigned i = 0; i < s->hid.n; i++) {
+            const struct hid_field *f = &s->hid.fields[i];
+            if (f->usage_page == 0x09) buttons += f->count;
+            else if (f->usage_page == 0x01 && f->usage == 0x39) hat = 1;
+            else if (f->usage_page == 0x01 || f->usage_page == 0x02) axes += f->count;
+        }
+        gc_log("%s: HID %04x:%04x: %u fields, report id %u, %u axes, %u buttons%s",
+               s->path, id->vid, id->pid, s->hid.n, s->hid.report_id, axes, buttons,
+               hat ? ", hat" : "");
+    }
     return 0;
 }
 static int parse_hid(struct slot *s, uint32_t len, long now) {
