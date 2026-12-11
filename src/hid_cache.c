@@ -97,15 +97,17 @@ int hid_cache_probe_detach(int fd, uint16_t vid, uint16_t pid, unsigned iface,
         if (!e) return 0;
         e->vid = vid; e->pid = pid; e->iface = iface;
     }
-    /* The same node answers a proper descriptor, then two zero bytes, then something
-     * with usage page 0x0000 — the only reliable rule is: keep asking until an answer
-     * parses into a gamepad with axes, but never more than a few times. A descriptor that
-     * parses and simply is not a gamepad (keyboard, vendor) is a verdict, not a bad read,
-     * so the loop stops there. */
-    /* The driver goes first: while the console's HID driver sits on the interface the
-     * answer is a rewritten one — two extra bytes in front (`09 00 05 01 09 05 …`) that
-     * no parser can read as a gamepad. Only after the detach does the node answer with
-     * its real report descriptor. */
+    /* The node is not reliable on the first answer: two zero bytes, a short answer, a run
+     * with two extra bytes in front. The rule that keeps us honest: an answer is accepted
+     * only when it parses into a gamepad with axes; anything else is asked for again, at
+     * most four times. A descriptor that parses and simply is not a gamepad (keyboard,
+     * vendor) is a verdict, not a bad read, so the loop stops there. */
+    /* The driver is taken off before the read: that is the order that works on the console
+     * (a read taken while the interface is still claimed came back as garbage twice in a
+     * row — an answer we cannot reproduce on demand). What is checked here is only what we
+     * know: an answer counts as a descriptor when it parses into a gamepad with axes; a
+     * run of bytes with two extra in front (`09 00 05 01 …`) does not, and is asked for
+     * again rather than being taken as a verdict about the pad. */
     if (detach) detach(fd, iface, ctx);
     for (attempt = 0; attempt < 4; attempt++) {
         struct hid_pad probe;

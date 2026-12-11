@@ -719,8 +719,98 @@ static void test_fixture(const char *name, uint16_t vid, uint16_t pid, int want_
     }
 }
 
+/* The fixture is the real 145 bytes from the console (05 01 09 05 a1 01 85 01 …):
+ * 15 button bits, a 4-bit hat, X/Y/Z/Rz and both triggers on one 0x02 page. */
+static void test_fixture_dinput(void) {
+    char path[160];
+    uint8_t d[1024];
+    FILE *f;
+    size_t n;
+    struct hid_pad pad;
+    struct gc_input in;
+    char text[256];
+
+    snprintf(path, sizeof path, "%s/fixtures/8bitdo-dinput-145.bin", GC_TEST_DIR);
+    f = fopen(path, "rb");
+    if (!f) { printf("  skip fixture (not dumped yet)\n"); return; }
+    n = fread(d, 1, sizeof d, f);
+    fclose(f);
+    CHECK_EQ(n, 145);
+    CHECK_EQ(hid_parse_descriptor(d, n, 0x2dc8, 0x3105, &pad), 1);
+    CHECK_STR_HAS(pad.collections, "gamepad(0x05)");
+    CHECK_EQ(pad.report_id, 0x01);
+    CHECK(hid_has_dx(&pad));
+    CHECK_EQ(pad.map[1], GI_A);
+    CHECK_EQ(pad.map[11], GI_XBOX);
+    hid_map_text(&pad, text, sizeof text);
+    CHECK_STR_HAS(text, "A=b1");
+    CHECK_STR_HAS(text, "Guide=b11");
+    hid_axes_text(&pad, text, sizeof text);
+    CHECK_STR_HAS(text, "X=");
+    CHECK_STR_HAS(text, "Y=");
+    CHECK_STR_HAS(text, "Z=");
+    CHECK_STR_HAS(text, "Rz=");
+    CHECK_STR_HAS(text, "LT=");
+    CHECK_STR_HAS(text, "RT=");
+    CHECK_EQ(pad.un_seen, 0);
+
+    /* a live-shaped packet: id 1, button 1 pressed, hat released, sticks centred */
+    memset(&in, 0, sizeof in);
+    {
+        uint8_t r[16];
+        memset(r, 0, sizeof r);
+        r[0] = 0x01;
+        r[1] = 0x01;
+        r[3] = 0x0f;                             /* what the pad really sends */
+        CHECK_EQ(hid_decode(&pad, r, 10, &in), 1);
+        CHECK_EQ(in.buttons, GI_BIT(GI_A));
+    }
+}
+
+/* The same 145 bytes with two extra in front are NOT a descriptor: they must not be
+ * cached as a success, and the pad must not be refused because of them. */
+struct only_shifted { int calls; const uint8_t *d; size_t len; };
+static int only_shifted_read(int fd, unsigned iface, uint8_t *buf, size_t len, void *c) {
+    struct only_shifted *s2 = c;
+    (void)fd; (void)iface;
+    s2->calls++;
+    if (s2->len > len) return -22;
+    memcpy(buf, s2->d, s2->len);
+    return (int)s2->len;
+}
+
+static void test_fixture_shifted_is_not_cached(void) {
+    char path[160];
+    static uint8_t d[160];
+    FILE *f;
+    size_t n;
+    struct hid_pad pad;
+    struct only_shifted sc;
+    const struct hid_cache_entry *ce;
+
+    snprintf(path, sizeof path, "%s/fixtures/8bitdo-dinput-145.bin", GC_TEST_DIR);
+    f = fopen(path, "rb");
+    if (!f) { printf("  skip shifted fixture (not dumped yet)\n"); return; }
+    n = fread(d + 2, 1, sizeof d - 2, f);
+    fclose(f);
+    d[0] = 0x09; d[1] = 0x00;                    /* two bytes the console answered once */
+
+    /* parsed on its own it is a collection with usage page 0: not a gamepad, not real */
+    CHECK_EQ(hid_parse_descriptor(d, n + 2, 0x2dc8, 0x3105, &pad), 0);
+    CHECK_EQ(hid_collections_real(&pad), 0);
+
+    /* through the cache: asked again (bounded), never stored as a success */
+    hid_cache_reset();
+    sc.calls = 0; sc.d = d; sc.len = n + 2;
+    CHECK_EQ(hid_cache_probe_detach(9, 0x2dc8, 0x3105, 0, only_shifted_read, &sc, no_detach, 0, 0), 0);
+    CHECK_EQ(sc.calls, 4);                       /* bounded retries */
+    ce = hid_cache_get(0x2dc8, 0x3105, 0);
+    CHECK(ce == 0);
+}
+
 static void test_fixtures(void) {
     test_fixture("8bitdo-dinput-145.bin", 0x2dc8, 0x3105, 1);
+    test_fixture_dinput();
 }
 
 int main(void) {
@@ -734,6 +824,7 @@ int main(void) {
     test_detach_before_read();
     test_shifted_answer_is_not_a_descriptor();
     test_fixtures();
+    test_fixture_shifted_is_not_cached();
     test_hat_directions();
     test_map_table();
     test_pick_interface();
