@@ -92,6 +92,21 @@ static inline int pad_silence_closes(unsigned kind) {
     return kind == GC_KIND_SWITCH || kind == GC_KIND_DS4;
 }
 
+/* A read that was armed and never completes is not a quiet pad, it is a dead transfer:
+ * the HID slot showed `arms 1` and then `arms 0` for ever, and no packet ever arrived.
+ * One second is far longer than any report interval. */
+#define READ_ARM_DEAD_MS 1000
+static inline int read_arm_is_dead(int pending, long arm_at, long now) {
+    return pending && arm_at != 0 && now - arm_at > READ_ARM_DEAD_MS;
+}
+
+/* USB_FS_START is the only thing that hands us a transfer. EBUSY means the kernel kept
+ * the previous one, so pretending we have one (in_pending = 1) leaves the slot waiting
+ * for a completion that was already delivered. */
+static inline int read_arm_took(int rc) {
+    return rc == 0;
+}
+
 /* Liveness of the slot itself: the device is gone when reads fail or the node
  * disappears, never because no NEW report arrived. */
 static inline int pad_alive(int read_error, int node_gone) {

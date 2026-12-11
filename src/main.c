@@ -245,6 +245,7 @@ struct slot {
     long made_at;                    /* the bus is not asked about a pad younger than 3 s */
     int gone;                        /* bus reads in a row: turned off or no such device */
     long last_rx, last_inject, retry_at;
+    long arm_at, rearm_at;           /* when the IN transfer was armed, when it was last redone */
     long announce_at;                /* "Press Xbox to connect", held back a second */
     int swallow_guide;               /* the Xbox press that made the pad is not sent again */
     long dev_mtime, mtime_check;     /* the node re-enumerates between adapter modes */
@@ -707,8 +708,32 @@ static void watch_tick(long now) {
  * 0: nothing this tick, >0: a report sits in s->buf, -1: the bus is gone, -2: too many
  * bad completions in a row. */
 #define READ_WAIT_MS 4
+/* Short name for the log, the same word the other lines use. */
+static const char *kind_tag(unsigned kind) {
+    switch (kind) {
+    case GC_KIND_SWITCH: return "switch";
+    case GC_KIND_XINPUT: return "xinput";
+    case GC_KIND_DS4:    return "ds4";
+    case GC_KIND_HID:    return "hid";
+    default:             return "gip";
+    }
+}
+
 static int slot_read(struct slot *s) {
     struct usb_fs_endpoint *ep = &s->eps[0];
+    long now = now_ms();
+    /* An armed transfer that never completes must not keep the slot silent for ever:
+     * stop it and arm a fresh one. This is the only rule added for that case. */
+    if (read_arm_is_dead(s->in_pending, s->arm_at, now)) {
+        struct usb_fs_stop stop = { .ep_index = 0 };
+        ioctl(s->fd, USB_FS_STOP, &stop);
+        s->in_pending = 0;
+        if (!s->rearm_at || now - s->rearm_at >= 1000) {
+            s->rearm_at = now;
+            gc_log("%s: %s: read re-armed after %ld ms", s->path, kind_tag(s->id.kind),
+                   now - s->arm_at);
+        }
+    }
     if (!s->in_pending) {
         struct usb_fs_start st = { .ep_index = 0 };
         s->bufp[0] = s->buf; s->lenv[0] = sizeof(s->buf);
@@ -727,7 +752,12 @@ static int slot_read(struct slot *s) {
         }
         s->first_arm = 0;
         if (r != 0 && errno != EBUSY) return -1;
+        /* EBUSY is not our transfer: the kernel kept the old one, whose completion has
+         * already been taken. Claiming a transfer here is what left the slot with
+         * `arms 0` and no reports at all. */
+        if (!read_arm_took(r)) return 0;
         s->in_pending = 1;
+        s->arm_at = now;
     }
     int spins = READ_WAIT_MS / 4 + 1;
     while (spins-- > 0) {

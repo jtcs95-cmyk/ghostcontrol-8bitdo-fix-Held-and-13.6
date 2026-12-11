@@ -253,8 +253,26 @@ static void scenario_hid_is_not_closed_for_silence(void) {
     CHECK_EQ(pad_silence_closes(GC_KIND_DS4), 1);
 }
 
+/* The read that was armed and never completed: after a second it is a dead transfer and
+ * has to be stopped and re-armed. `arms 1` then `arms 0` for ever was exactly this. */
+static void scenario_read_armed_too_long(void) {
+    long now = 100000;
+    CHECK_EQ(read_arm_is_dead(1, now - 500, now), 0);      /* half a second: alive */
+    CHECK_EQ(read_arm_is_dead(1, now - 999, now), 0);
+    CHECK_EQ(read_arm_is_dead(1, now - 1001, now), 1);     /* dead: stop and re-arm */
+    CHECK_EQ(read_arm_is_dead(0, now - 5000, now), 0);     /* nothing armed, nothing to do */
+    CHECK_EQ(read_arm_is_dead(1, 0, now), 0);              /* never marked: leave it */
+
+    /* A START that answered EBUSY did not give us a transfer: in_pending must stay 0,
+     * or the slot waits for a completion that was already delivered. */
+    CHECK_EQ(read_arm_took(0), 1);
+    CHECK_EQ(read_arm_took(-1), 0);
+    CHECK_EQ(read_arm_took(-2), 0);
+}
+
 int main(void) {
     scenario_hid_is_not_closed_for_silence();
+    scenario_read_armed_too_long();
     scenario_xinput_has_no_trial();
     scenario_ds4_trial();
     scenario_hid_and_xinput_together();
