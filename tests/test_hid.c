@@ -205,8 +205,12 @@ static void test_nano(void) {
     CHECK_EQ(hid_decode(&pad, r, 24, &in), 1);
     CHECK_EQ(in.buttons, GI_BIT(GI_RIGHT));
 
-    /* the log lines the release build prints */
+    /* the log lines the release build prints: only the usages the pad really has */
     hid_map_text(&pad, text, sizeof text);
+    CHECK(strstr(text, "=b3") == NULL);          /* usage 3 does not exist */
+    CHECK(strstr(text, "=b6") == NULL);
+    CHECK(strstr(text, "=b9") == NULL);
+    CHECK(strstr(text, "=b10") == NULL);
     CHECK_STR_HAS(text, "X=b4");
     CHECK_STR_HAS(text, "Guide=b13");
     hid_axes_text(&pad, text, sizeof text);
@@ -408,14 +412,14 @@ static void test_detach_retry(void) {
     CHECK(ce != 0);
     CHECK_EQ(ce->len, (long)sizeof pad_desc);
 
-    /* Both attempts fail: one detach, one line worth of errnos, and nothing cached. */
+    /* Garbage for ever: the loop is bounded (4 reads, one detach), nothing is cached. */
     {
         struct detach_fake g = { 0, 0, 5, 0, 0, 0 };
         g.fail_first_with = 5;
         hid_cache_reset();
         n = hid_cache_probe_detach(9, 0x2dc8, 0x3105, 0, df_read, &g, df_detach, &e1, &e2);
         CHECK_EQ(n, 0);
-        CHECK_EQ(g.reads, 2);
+        CHECK_EQ(g.reads, 4);            /* bounded: never an endless loop */
         CHECK_EQ(g.detaches, 1);
         CHECK_EQ(e1, 5);
         CHECK_EQ(e2, 5);
@@ -423,7 +427,7 @@ static void test_detach_retry(void) {
         /* and a forgotten failure is asked again on the next scan */
         hid_cache_forget(0x2dc8, 0x3105, 0);
         CHECK_EQ(hid_cache_probe(9, 0x2dc8, 0x3105, 0, df_read, &g), 0);
-        CHECK_EQ(g.reads, 3);
+        CHECK_EQ(g.reads, 5);
     }
 }
 
@@ -542,12 +546,166 @@ static void test_cache_roundtrip(void) {
     CHECK_EQ(hid_parse_descriptor(ce->d, (size_t)ce->len, 0x2dc8, 0x3105, &pad), 1);
 }
 
+/* A keyboard interface answers right away and is a verdict, not a bad read: one attempt,
+ * no detach storm. This is the second interface of the 8BitDo in X mode (166 bytes,
+ * keyboard + consumer + mouse): we must give up at once and say why. */
+static const uint8_t kbd_desc[] = {
+    0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x05,
+    0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+    0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0xc0,
+};
+
+struct flaky {
+    int reads, good_at;
+    const uint8_t *desc;
+    int desc_len;
+};
+static int flaky_read(int fd, unsigned iface, uint8_t *buf, size_t len, void *ctx) {
+    struct flaky *f = ctx;
+    (void)fd; (void)iface;
+    f->reads++;
+    if (f->reads < f->good_at) {                 /* the console's garbage answers */
+        memset(buf, 0, len);
+        buf[0] = 0x00; buf[1] = 0x05;
+        return 12;
+    }
+    if ((size_t)f->desc_len > len) return -22;
+    memcpy(buf, f->desc, (size_t)f->desc_len);
+    return f->desc_len;
+}
+static int no_detach(int fd, unsigned iface, void *ctx) { (void)fd; (void)iface; (void)ctx; return 0; }
+
+/* The 18:24 bug: the node answered with something that is not a descriptor. Reading again
+ * has to win, and the cache must end up holding the real bytes. */
+static void test_garbage_then_descriptor(void) {
+    struct flaky f = { 0, 3, dinput_desc, (int)sizeof dinput_desc };   /* good on 3rd read */
+    struct hid_pad pad;
+    const struct hid_cache_entry *ce;
+    int e1 = 0, e2 = 0;
+
+    hid_cache_reset();
+    CHECK_EQ(hid_cache_probe_detach(9, 0x2dc8, 0x3105, 0, flaky_read, &f, no_detach, &e1, &e2),
+             (long)sizeof dinput_desc);
+    CHECK_EQ(f.reads, 3);
+    ce = hid_cache_get(0x2dc8, 0x3105, 0);
+    CHECK(ce != 0);
+    CHECK_EQ(ce->d[0], 0x05);                    /* real bytes, not the garbage */
+    CHECK_EQ(hid_parse_descriptor(ce->d, (size_t)ce->len, 0x2dc8, 0x3105, &pad), 1);
+    CHECK_STR_HAS(pad.collections, "gamepad(0x05)");
+}
+
+/* A keyboard is not a bad read: one attempt and a reason. */
+static void test_keyboard_is_a_verdict(void) {
+    struct flaky f = { 0, 1, kbd_desc, (int)sizeof kbd_desc };
+    struct hid_pad pad;
+    const struct hid_cache_entry *ce;
+    hid_cache_reset();
+    CHECK(hid_cache_probe_detach(9, 0x2dc8, 0x3106, 1, flaky_read, &f, no_detach, 0, 0) > 0);
+    CHECK_EQ(f.reads, 1);                        /* no retry storm on a keyboard */
+    ce = hid_cache_get(0x2dc8, 0x3106, 1);
+    CHECK(ce != 0);
+    CHECK_EQ(hid_parse_descriptor(ce->d, (size_t)ce->len, 0x2dc8, 0x3106, &pad), 0);
+    CHECK_STR_HAS(pad.why, "not a gamepad");
+}
+
+/* The console's HID driver rewrites the answer: two bytes in front (`09 00 05 01 09 05
+ * a1 01`), which is what the 18:24 log showed. The read after the detach gives the real
+ * descriptor, and that is the one the cache must keep. */
+static const uint8_t shifted_desc[] = {
+    0x09, 0x00,
+    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01,
+    0x85, 0x01,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x0b,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0b, 0x81, 0x02,
+    0xc0,
+};
+
+struct attached_fake {
+    int attached;                 /* 1: the driver still holds the interface */
+    int reads, detaches;
+    const uint8_t *clean;
+    int clean_len;
+};
+static int at_read(int fd, unsigned iface, uint8_t *buf, size_t len, void *ctx) {
+    struct attached_fake *f = ctx;
+    (void)fd; (void)iface;
+    f->reads++;
+    if (f->attached) {
+        memcpy(buf, shifted_desc, sizeof shifted_desc);
+        return (int)sizeof shifted_desc;
+    }
+    if (f->clean_len > (int)len) return -22;
+    memcpy(buf, f->clean, (size_t)f->clean_len);
+    return f->clean_len;
+}
+static int at_detach(int fd, unsigned iface, void *ctx) {
+    struct attached_fake *f = ctx;
+    (void)fd; (void)iface;
+    f->detaches++;
+    f->attached = 0;
+    return 0;
+}
+
+/* Even after a detach a device may answer the rewritten form once: it parses to a
+ * collection with usage page 0 and no fields, and that must not be taken for a verdict. */
+static int shift_read(int fd, unsigned iface, uint8_t *buf, size_t len, void *ctx) {
+    int *reads = ctx;
+    (void)fd; (void)iface;
+    (*reads)++;
+    if (*reads <= 2) {                        /* the rewritten answer, twice */
+        if (sizeof shifted_desc > len) return -22;
+        memcpy(buf, shifted_desc, sizeof shifted_desc);
+        return (int)sizeof shifted_desc;
+    }
+    if (sizeof dinput_desc > len) return -22;
+    memcpy(buf, dinput_desc, sizeof dinput_desc);
+    return (int)sizeof dinput_desc;
+}
+
+static void test_shifted_answer_is_not_a_descriptor(void) {
+    int reads = 0;
+    struct hid_pad pad;
+    const struct hid_cache_entry *ce;
+
+    hid_cache_reset();
+    /* detach does nothing here: the device keeps answering the shifted form twice */
+    CHECK(hid_cache_probe_detach(9, 0x2dc8, 0x3105, 0, shift_read, &reads, no_detach, 0, 0) > 0);
+    CHECK_EQ(reads, 3);                       /* two shifted answers, then the real one */
+    ce = hid_cache_get(0x2dc8, 0x3105, 0);
+    CHECK(ce != 0);
+    CHECK_EQ(ce->d[0], 0x05);
+    CHECK_EQ(hid_parse_descriptor(ce->d, (size_t)ce->len, 0x2dc8, 0x3105, &pad), 1);
+    CHECK_STR_HAS(pad.collections, "gamepad(0x05)");
+}
+
+static void test_detach_before_read(void) {
+    struct attached_fake f = { 1, 0, 0, dinput_desc, (int)sizeof dinput_desc };
+    struct hid_pad pad;
+    const struct hid_cache_entry *ce;
+
+    hid_cache_reset();
+    CHECK(hid_cache_probe_detach(9, 0x2dc8, 0x3105, 0, at_read, &f, at_detach, 0, 0) > 0);
+    CHECK_EQ(f.detaches, 1);
+    CHECK_EQ(f.reads, 1);                     /* detach first: one read, and it is clean */
+    ce = hid_cache_get(0x2dc8, 0x3105, 0);
+    CHECK(ce != 0);
+    CHECK_EQ(ce->d[0], 0x05);                 /* the real descriptor, not `09 00 …` */
+    CHECK_EQ(ce->d[2], 0x09);
+    CHECK_EQ(hid_parse_descriptor(ce->d, (size_t)ce->len, 0x2dc8, 0x3105, &pad), 1);
+    CHECK_STR_HAS(pad.collections, "gamepad(0x05)");
+}
+
 int main(void) {
     test_dinput_live_descriptor();
     test_report_id_offset();
     test_repeated_report();
     test_detach_retry();
     test_cache_roundtrip();
+    test_garbage_then_descriptor();
+    test_keyboard_is_a_verdict();
+    test_detach_before_read();
+    test_shifted_answer_is_not_a_descriptor();
     test_hat_directions();
     test_map_table();
     test_pick_interface();

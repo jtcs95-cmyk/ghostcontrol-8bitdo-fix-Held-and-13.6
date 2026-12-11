@@ -3,6 +3,7 @@
  */
 #include "hid_cache.h"
 #include "hid_pad.h"
+#include <unistd.h>
 #include <string.h>
 
 static struct hid_cache_entry g_cache[HID_CACHE_MAX];
@@ -83,7 +84,7 @@ int hid_cache_probe_detach(int fd, uint16_t vid, uint16_t pid, unsigned iface,
                            hid_read_fn read, void *ctx, hid_detach_fn detach,
                            int *err1, int *err2) {
     struct hid_cache_entry *e;
-    int n;
+    int n = 0, attempt;
 
     if (err1) *err1 = 0;
     if (err2) *err2 = 0;
@@ -96,15 +97,38 @@ int hid_cache_probe_detach(int fd, uint16_t vid, uint16_t pid, unsigned iface,
         if (!e) return 0;
         e->vid = vid; e->pid = pid; e->iface = iface;
     }
-    n = read(fd, iface, e->d, sizeof e->d, ctx);
-    if (n > 0 && hid_descriptor_ok(e->d, n)) { e->len = n; return n; }
-    if (err1 && n < 0) *err1 = -n;
-    /* The console's driver was seen sitting on the interface, and the control request is
-     * refused until it is off. Take it off and ask once more — one retry, never a loop. */
-    if (detach && detach(fd, iface, ctx) == 0) {
+    /* The same node answers a proper descriptor, then two zero bytes, then something
+     * with usage page 0x0000 — the only reliable rule is: keep asking until an answer
+     * parses into a gamepad with axes, but never more than a few times. A descriptor that
+     * parses and simply is not a gamepad (keyboard, vendor) is a verdict, not a bad read,
+     * so the loop stops there. */
+    /* The driver goes first: while the console's HID driver sits on the interface the
+     * answer is a rewritten one — two extra bytes in front (`09 00 05 01 09 05 …`) that
+     * no parser can read as a gamepad. Only after the detach does the node answer with
+     * its real report descriptor. */
+    if (detach) detach(fd, iface, ctx);
+    for (attempt = 0; attempt < 4; attempt++) {
+        struct hid_pad probe;
+        if (attempt) usleep(30 * 1000);
         n = read(fd, iface, e->d, sizeof e->d, ctx);
-        if (n > 0 && hid_descriptor_ok(e->d, n)) { e->len = n; return n; }
-        if (err2 && n < 0) *err2 = -n;
+        if (n <= 0 || !hid_descriptor_ok(e->d, n)) {
+            if (err1 && attempt == 0) *err1 = n < 0 ? -n : 0;
+            if (err2 && attempt > 0) *err2 = n < 0 ? -n : 0;
+            continue;                                        /* not an answer: ask again */
+        }
+        hid_parse_descriptor(e->d, (size_t)n, vid, pid, &probe);
+        if (!hid_has_app_collection(&probe) || !hid_collections_real(&probe)) {
+            /* Not a report descriptor at all — the console answered before the node
+             * settled. Ask again. */
+            if (err1 && attempt == 0) *err1 = n < 0 ? -n : 0;
+            if (err2 && attempt > 0) *err2 = n < 0 ? -n : 0;
+            continue;
+        }
+        if (probe.n > 0 && !hid_has_dx(&probe)) continue;     /* gamepad without axes: cut short */
+        /* Either a usable gamepad, or a real descriptor that simply is not one
+         * (keyboard, vendor): both are answers, and the caller logs the reason. */
+        e->len = n;
+        return n;
     }
     e->len = -1;
     return 0;

@@ -56,6 +56,9 @@ struct hid_pad {
     uint16_t un_page, un_usage;
     uint8_t un_report;
     int un_seen;
+    /* A collection whose usage page is 0 is not a collection at all: that is what a
+     * rewritten answer looks like (`09 00 05 01 …`). */
+    int bad_collection;
     /* Why this device is not a gamepad we can drive; empty when it is. */
     char why[80];
 };
@@ -77,6 +80,10 @@ int hid_pick_interface(const struct hid_pad *cand, unsigned n);
 /* 1 when the parser saw a top-level Application collection at all: 0 means the bytes
  * were not a report descriptor (an early answer from a device that has not settled). */
 int hid_has_app_collection(const struct hid_pad *pad);
+
+/* 1 when every collection has a real usage page: a page-0 collection means the answer was
+ * not a report descriptor. */
+int hid_collections_real(const struct hid_pad *pad);
 
 /* 1 when the table has a Generic Desktop X axis: a gamepad without one means the
  * descriptor read was cut short (the console answered 145 bytes with garbage inside). */

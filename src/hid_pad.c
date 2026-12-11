@@ -78,6 +78,7 @@ static void note_collection(struct hid_pad *pad, uint32_t page, uint32_t usage) 
     else if (page == 0x01 && usage == 0x02) what = "mouse";
     else if (page == 0x01 && usage == 0x80) what = "system";
     int gamepad = page == 0x01 && (usage == 0x05 || usage == 0x04);
+    if (page == 0) pad->bad_collection = 1;
     if (what) snprintf(one, sizeof one, "%s(0x%02x)", what, (unsigned)usage);
     else snprintf(one, sizeof one, "vendor(0x%04X/0x%02x)", (unsigned)page, (unsigned)usage);
     if (!gamepad) pad->others++;
@@ -221,6 +222,10 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
 
 int hid_has_app_collection(const struct hid_pad *pad) {
     return pad && pad->collections[0] != 0;
+}
+
+int hid_collections_real(const struct hid_pad *pad) {
+    return pad && pad->bad_collection == 0;
 }
 
 int hid_has_dx(const struct hid_pad *pad) {
