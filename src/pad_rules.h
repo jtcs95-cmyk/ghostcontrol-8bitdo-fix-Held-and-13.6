@@ -73,6 +73,17 @@ static inline int pad_may_blacklist(int verdict) {
     return verdict == PAD_TRIAL_FORMAT;
 }
 
+/* Why a HID pad was refused, and which of those may be remembered. A descriptor that
+ * could not be READ is a fault of the read (the same dongle answers 166 bytes once and
+ * two zero bytes the next time), so it must be retried on the next scan. A descriptor
+ * that was read, parsed and has no gamepad collection is a real answer — remembering it
+ * saves reading a keyboard and a mouse for ever. */
+enum { PAD_HID_READ_FAILED = 0, PAD_HID_NO_GAMEPAD = 1 };
+
+static inline int pad_hid_may_blacklist(int reason) {
+    return reason == PAD_HID_NO_GAMEPAD;
+}
+
 /* Silence only means the device is gone for the protocols that stream by
  * themselves (Switch, DualShock 4). An XInput pad and a GIP pad send on change: a
  * quiet minute there is not absence, and closing them on silence was one of the ways

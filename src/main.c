@@ -833,15 +833,18 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
      * one does not. */
     n = hid_read_report_descriptor(fd, id->iface_index, d, sizeof d, &tries);
     if (n <= 0 || !hid_descriptor_ok(d, n)) {
+        /* A read that failed says nothing about the pad: the same dongle answers 166
+         * bytes once and two zero bytes the next time. Hand the slot back and let the
+         * next scan try again — the scan already runs every two seconds. */
         gc_log("%s: hid: descriptor unavailable (%d after %d attempt(s))", s->path, n, tries);
-        trial_mark(id->vid, id->pid, GC_KIND_HID);
+        if (pad_hid_may_blacklist(PAD_HID_READ_FAILED)) trial_mark(id->vid, id->pid, GC_KIND_HID);
         slot_close(s, "no HID descriptor", NULL);
         return -1;
     }
     if (!hid_parse_descriptor(d, (size_t)n, &s->hid)) {
         gc_log("%s: HID %04x:%04x: %s", s->path, id->vid, id->pid,
                s->hid.why[0] ? s->hid.why : "not a gamepad");
-        trial_mark(id->vid, id->pid, GC_KIND_HID);
+        if (pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD)) trial_mark(id->vid, id->pid, GC_KIND_HID);
         slot_close(s, "not a gamepad", NULL);
         return -1;
     }

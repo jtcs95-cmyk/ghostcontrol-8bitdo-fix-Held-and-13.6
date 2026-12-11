@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "hid_pad.h"
+#include "pad_rules.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -167,7 +168,27 @@ static void test_descriptor_ok(void) {
     CHECK_EQ(hid_descriptor_ok(junk, 8), 1);
 }
 
+/* A descriptor that could not be read is not an answer about the pad: the same dongle
+ * answers 166 bytes once and two zero bytes the next time, so the device has to be
+ * tried again on the next scan. A descriptor that WAS read and has no gamepad inside is
+ * a real answer and is remembered. */
+static void test_refusal_is_remembered_only_when_it_was_read(void) {
+    uint8_t junk[8] = { 0 };
+    struct hid_pad pad;
+
+    /* three failed reads in a row: nothing to remember */
+    for (int i = 0; i < 3; i++)
+        CHECK_EQ(hid_descriptor_ok(junk, 2), 0);
+    CHECK_EQ(pad_hid_may_blacklist(PAD_HID_READ_FAILED), 0);
+    CHECK_EQ(pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD), 1);
+
+    /* a descriptor that parsed but has no gamepad collection: remembered */
+    CHECK_EQ(hid_parse_descriptor(vendor_desc, sizeof vendor_desc, &pad), 0);
+    CHECK_EQ(pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD), 1);
+}
+
 int main(void) {
+    test_refusal_is_remembered_only_when_it_was_read();
     test_descriptor_ok();
     test_parse_vendor();
     test_parse_gamepad();
