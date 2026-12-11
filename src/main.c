@@ -248,7 +248,6 @@ struct slot {
     long arm_at;                     /* when the IN transfer was armed */
     long stop_at;                    /* when the IN endpoint was stopped after a refusal */
     long reap_at;                    /* last time a stale completion was reaped */
-    long stale_at;                   /* last time a silently-idle queued read was aborted */
     int last_arm_err;                /* errno of the last failed arming, for the 5 s line */
     int arm_fail_streak;             /* armings refused in a row: the console took the interface back */
     long announce_at;                /* "Press Xbox to connect", held back a second */
@@ -738,24 +737,6 @@ static int slot_read(struct slot *s) {
      * one-second stop-and-rearm that used to live here cancelled exactly that transfer
      * and then failed to re-arm it — `read re-armed after 1001 ms` for ever, and a pad
      * that did nothing on every button. */
-    /* A pad that sends only on change leaves one transfer queued for a long time: that
-     * is normal idling, not a fault. But when the console's own driver quietly takes
-     * the interface back, the queued transfer dies with no error and no completion —
-     * and because in_pending stays set, it is never re-armed and the pad ignores every
-     * press from then on. After a quiet spell this aborts the stale transfer and lets
-     * the next pass arm again; an idle pad just gets a fresh queued read, a repealed
-     * one either re-arms cleanly or answers EBUSY, which the path below already handles.
-     * The 4 s gate keeps this from spinning the way a 1 s one did. */
-    if (s->in_pending && now - s->arm_at >= 4000) {
-        struct usb_fs_stop stop_stale = { .ep_index = 0 };
-        ioctl(s->fd, USB_FS_STOP, &stop_stale);
-        s->in_pending = 0;
-        if (!s->stale_at || now - s->stale_at >= 4000) {
-            s->stale_at = now;
-            gc_log("%s: %s: queued read aborted after %ld ms idle", s->path,
-                   kind_tag(s->id.kind), now - s->arm_at);
-        }
-    }
     if (!s->in_pending && read_may_arm(s->stop_at, now)) {
         struct usb_fs_start st = { .ep_index = 0 };
         s->bufp[0] = s->buf; s->lenv[0] = sizeof(s->buf);
@@ -1190,7 +1171,7 @@ static const struct pad_ops g_ops[] = {
     { "DualShock 4",          open_ds4,     parse_ds4,      GI_BIT(GI_XBOX),                 0, 0, 0 },   /* GC_KIND_DS4 */
     /* Guide may be missing on some XInput pads, so Start makes the pad too. Nothing else
      * does: A, B or a stick after a log-out must not bring it back. */
-    { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 1, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
+    { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
     /* Any other pad that describes itself: any button makes the pad, because we do
      * not know the layout well enough to insist on Guide. */
     { "HID controller",       open_hid,     parse_hid,      0xffffffffu, 1, 0, 0 },   /* GC_KIND_HID */
