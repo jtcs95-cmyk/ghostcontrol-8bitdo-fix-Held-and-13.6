@@ -230,13 +230,11 @@ struct slot {
     long announce_at;                /* "Press Xbox to connect", held back a second */
     int swallow_guide;               /* the Xbox press that made the pad is not sent again */
     long dev_mtime, mtime_check;     /* the node re-enumerates between adapter modes */
-    long xi_win_at, xi_win_n;        /* reports in the last second */
     long trial_until;                /* taken on trial: no report in 1 s, hand it back */
     unsigned ds4_ok;                 /* DualShock 4: valid reports in a row */
     unsigned ds4_seen;               /* DualShock 4: reports seen at all during the trial */
     int first_arm;                   /* the first arming after open aborts a stale transfer */
     int wait_release;                /* turned off from the console's menu: a new pad only after the release */
-    int xi_stalled;                  /* a "stalled" line was said and not yet "resumed" */
     struct gc_combo combo;
     char ident[48];                  /* stable controller id, file name of its settings */
     char profile[PROFILE_NAME_MAX + 1];
@@ -808,7 +806,6 @@ static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id,
      * the console: 749 reports a second with it, zero without). LED-off and the
      * motors frame must never be sent — the dongle goes mute after LED-off. */
     if (s->out_open) pad_send(s, led, sizeof led);
-    s->xi_win_at = now;
     s->trial_until = now + 1000;       /* same rule as DS4: a report, or it is not ours */
     return 0;
 }
@@ -1228,7 +1225,6 @@ static int slot_poll(struct slot *s, long now) {
         s->errors = 0;
         s->last_rx = now;
         got = 1;
-        if (s->id.kind == GC_KIND_XINPUT) s->xi_win_n++;
         handle_report(s, now);
     }
     /* Taken on trial: a device whose interface looked right but that never sent a
@@ -1250,19 +1246,6 @@ static int slot_poll(struct slot *s, long now) {
         now - s->last_rx > ops_of(s->id.kind)->idle_release_ms) {
         pad_drop(s, NULL);                 /* pad, owner and the stale input state all go */
         gc_log("%s: xinput: idle 60 s, pad released", s->path);
-    }
-    /* One line per transition, never per second: a frozen pad has to be visible in
-     * the log, and the last packet tells where it stopped. */
-    if (s->id.kind == GC_KIND_XINPUT && now - s->xi_win_at >= 1000) {
-        if (!s->xi_win_n && !s->xi_stalled) {
-            gc_log("xinput: stream stalled");
-            s->xi_stalled = 1;
-        } else if (s->xi_win_n && s->xi_stalled) {
-            gc_log("xinput: stream resumed");
-            s->xi_stalled = 0;
-        }
-        s->xi_win_at = now;
-        s->xi_win_n = 0;
     }
     /* The Switch protocol and DualShock 4 never go quiet on their own: silence
      * means the adapter stalled (rest mode, hub reset). Let go and find it
