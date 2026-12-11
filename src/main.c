@@ -841,7 +841,7 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
         slot_close(s, "no HID descriptor", NULL);
         return -1;
     }
-    if (!hid_parse_descriptor(d, (size_t)n, &s->hid)) {
+    if (!hid_parse_descriptor(d, (size_t)n, id->vid, id->pid, &s->hid)) {
         gc_log("%s: HID %04x:%04x: %s", s->path, id->vid, id->pid,
                s->hid.why[0] ? s->hid.why : "not a gamepad");
         if (pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD)) trial_mark(id->vid, id->pid, GC_KIND_HID);
@@ -849,18 +849,19 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
         return -1;
     }
     gc_log("%s: hid: descriptor %d bytes after %d attempt(s)", s->path, n, tries);
+    /* One compact block: with these four lines a single run says what the pad is and
+     * how it was mapped, so nobody has to be asked for another log. */
+    gc_log("%s: hid: collections: %s", s->path,
+           s->hid.collections[0] ? s->hid.collections : "none");
+    gc_log("%s: hid: using gamepad report 0x%02x", s->path, s->hid.report_id);
     {
-        unsigned axes = 0, buttons = 0, hat = 0;
-        for (unsigned i = 0; i < s->hid.n; i++) {
-            const struct hid_field *f = &s->hid.fields[i];
-            if (f->usage_page == 0x09) buttons += f->count;
-            else if (f->usage_page == 0x01 && f->usage == 0x39) hat = 1;
-            else if (f->usage_page == 0x01 || f->usage_page == 0x02) axes += f->count;
-        }
-        gc_log("%s: HID %04x:%04x: %u fields, report id %u, %u axes, %u buttons%s",
-               s->path, id->vid, id->pid, s->hid.n, s->hid.report_id, axes, buttons,
-               hat ? ", hat" : "");
+        char map[160], axes[160];
+        gc_log("%s: hid: map %s", s->path, hid_map_text(&s->hid, map, sizeof map));
+        gc_log("%s: hid: axes %s", s->path, hid_axes_text(&s->hid, axes, sizeof axes));
     }
+    if (s->hid.un_seen)
+        gc_log("%s: hid: unhandled page=0x%04X usage=0x%02x report=0x%02x", s->path,
+               s->hid.un_page, s->hid.un_usage, s->hid.un_report);
     return 0;
 }
 static int parse_hid(struct slot *s, uint32_t len, long now) {

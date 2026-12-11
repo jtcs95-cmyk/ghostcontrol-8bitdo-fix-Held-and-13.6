@@ -7,6 +7,14 @@
  * DualShock 4 mode answers with usage page 0x8C, which is why it is refused here).
  * Inside it, every Input item becomes a field with its usage, so the decoder knows
  * where each axis and button sits without a single id-specific line.
+ *
+ * Things real pads do that a naive parser gets wrong, all handled here:
+ *  - a descriptor holds more than one top-level collection (the Xbox Nano has a
+ *    gamepad, a keyboard and a vendor one) — only the gamepad is used;
+ *  - one Usage Page stays in force for many usages, so 05 02 09 c5 … 09 c4 is two
+ *    Simulation usages, not one;
+ *  - Button usages are not always 1..11 in Xbox order (the Nano skips 3, 6, 9, 10),
+ *    so an exception table by USB id goes first.
  */
 #include "hid_pad.h"
 #include <stdio.h>
@@ -18,6 +26,47 @@ int hid_descriptor_ok(const uint8_t *d, int n) {
     if (d[0] == 0) return 0;                    /* an item prefix is never 0x00 */
     for (int i = 0; i < 8 && i < n; i++) if (d[i]) nonzero = 1;
     return nonzero;
+}
+
+/* ── buttons ────────────────────────────────────────────────────────────── */
+
+/* The usual order, used by every pad that numbers its buttons 1..11. */
+static void map_default(uint8_t *map) {
+    static const uint8_t order[] = {
+        GI_A, GI_B, GI_X, GI_Y, GI_LB, GI_RB, GI_VIEW, GI_MENU, GI_LS, GI_RS, GI_XBOX
+    };
+    memset(map, 0, HID_USAGE_MAP);
+    for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) map[i + 1] = order[i];
+}
+
+/* Xbox Nano (wired 045e:0b4e, Bluetooth 045e:0b4f), from its own descriptor as
+ * xpadneo reads it: A=1 B=2 X=4 Y=5 LB=7 RB=8 View=11 Menu=12 Guide=13 L3=14 R3=15.
+ * Usages 3, 6, 9 and 10 do not exist on it, so the usual order would shift every
+ * button by one from X on. */
+static const struct { uint16_t vid, pid; uint8_t usage, gi; } button_exceptions[] = {
+    { 0x045e, 0x0b4e,  1, GI_A },   { 0x045e, 0x0b4e,  2, GI_B },
+    { 0x045e, 0x0b4e,  4, GI_X },   { 0x045e, 0x0b4e,  5, GI_Y },
+    { 0x045e, 0x0b4e,  7, GI_LB },  { 0x045e, 0x0b4e,  8, GI_RB },
+    { 0x045e, 0x0b4e, 11, GI_VIEW },{ 0x045e, 0x0b4e, 12, GI_MENU },
+    { 0x045e, 0x0b4e, 13, GI_XBOX },{ 0x045e, 0x0b4e, 14, GI_LS },
+    { 0x045e, 0x0b4e, 15, GI_RS },
+    { 0x045e, 0x0b4f,  1, GI_A },   { 0x045e, 0x0b4f,  2, GI_B },
+    { 0x045e, 0x0b4f,  4, GI_X },   { 0x045e, 0x0b4f,  5, GI_Y },
+    { 0x045e, 0x0b4f,  7, GI_LB },  { 0x045e, 0x0b4f,  8, GI_RB },
+    { 0x045e, 0x0b4f, 11, GI_VIEW },{ 0x045e, 0x0b4f, 12, GI_MENU },
+    { 0x045e, 0x0b4f, 13, GI_XBOX },{ 0x045e, 0x0b4f, 14, GI_LS },
+    { 0x045e, 0x0b4f, 15, GI_RS },
+};
+
+static int map_exception(uint16_t vid, uint16_t pid, uint8_t *map) {
+    int any = 0;
+    for (unsigned i = 0; i < sizeof button_exceptions / sizeof button_exceptions[0]; i++) {
+        if (button_exceptions[i].vid != vid || button_exceptions[i].pid != pid) continue;
+        if (!any) memset(map, 0, HID_USAGE_MAP);
+        map[button_exceptions[i].usage] = button_exceptions[i].gi;
+        any = 1;
+    }
+    return any;
 }
 
 /* ── descriptor parsing ─────────────────────────────────────────────────── */
@@ -40,7 +89,34 @@ static int32_t item_value(const uint8_t *p, unsigned size, int sign) {
     return v;
 }
 
-int hid_parse_descriptor(const uint8_t *d, size_t n, struct hid_pad *pad) {
+/* "gamepad(0x01) keyboard(0x05) vendor(0xFF45/0x63)" — one string for the log. */
+static void note_collection(struct hid_pad *pad, uint32_t page, uint32_t usage) {
+    char one[40];
+    const char *what = 0;
+    if (page == 0x01 && (usage == 0x05 || usage == 0x04)) what = "gamepad";
+    else if (page == 0x01 && usage == 0x06) what = "keyboard";
+    else if (page == 0x01 && usage == 0x02) what = "mouse";
+    else if (page == 0x01 && usage == 0x80) what = "system";
+    int gamepad = page == 0x01 && (usage == 0x05 || usage == 0x04);
+    if (what) snprintf(one, sizeof one, "%s(0x%02x)", what, (unsigned)usage);
+    else snprintf(one, sizeof one, "vendor(0x%04X/0x%02x)", (unsigned)page, (unsigned)usage);
+    if (!gamepad) pad->others++;
+    size_t have = strlen(pad->collections);
+    if (have + 1 < sizeof pad->collections)
+        snprintf(pad->collections + have, sizeof pad->collections - have, "%s%s",
+                 have ? " " : "", one);
+}
+
+/* Do we know what to do with this input field? */
+static int usage_known(uint16_t page, uint32_t usage) {
+    if (page == 0x01)
+        return (usage >= 0x30 && usage <= 0x39) || (usage >= 0x90 && usage <= 0x93);
+    if (page == 0x02) return usage == 0xc4 || usage == 0xc5;
+    return 0;
+}
+
+int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
+                         struct hid_pad *pad) {
     struct id_bits ib[8];
     unsigned nib = 0, depth = 0, nusages = 0;
     uint32_t usages[16];
@@ -55,6 +131,7 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, struct hid_pad *pad) {
     if (!d || !pad || n == 0) return 0;
     memset(pad, 0, sizeof *pad);
     memset(ib, 0, sizeof ib);
+    if (!map_exception(vid, pid, pad->map)) map_default(pad->map);
     while (i < n) {
         uint8_t prefix = d[i];
         unsigned size, type, tag;
@@ -75,13 +152,14 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, struct hid_pad *pad) {
             if (tag == 0xa) {               /* Collection */
                 if (depth == 0) {
                     uint32_t u = nusages ? usages[0] : ((uint32_t)usage_page << 16) | usage_min;
+                    uint32_t page = u >> 16, use = u & 0xffff;
                     saw_app = 1;
-                    app = (u >> 16) == 0x0001 &&
-                          ((u & 0xffff) == 0x0005 || (u & 0xffff) == 0x0004);
+                    app = page == 0x0001 && (use == 0x0005 || use == 0x0004);
+                    note_collection(pad, page, use);
                     if (!app && !pad->why[0])
                         snprintf(pad->why, sizeof pad->why,
                                  "top collection is usage page 0x%04x usage 0x%02x, not a gamepad",
-                                 (unsigned)(u >> 16), (unsigned)(u & 0xffff));
+                                 (unsigned)page, (unsigned)use);
                 }
                 depth++;
             } else if (tag == 0xc) {        /* End Collection */
@@ -102,6 +180,13 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, struct hid_pad *pad) {
                     f->logical_max = lmax;
                     f->is_input = 1;
                     f->is_relative = (val & 0x04) != 0;
+                    if (!pad->report_id) pad->report_id = report_id;
+                    if (!usage_known(f->usage_page, f->usage) && !pad->un_seen) {
+                        pad->un_seen = 1;
+                        pad->un_page = f->usage_page;
+                        pad->un_usage = f->usage;
+                        pad->un_report = report_id;
+                    }
                 }
                 *bits += rsize * rcount;
             } else if (tag == 0x9 || tag == 0xb) {   /* Output, Feature: count them */
@@ -112,7 +197,7 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, struct hid_pad *pad) {
         } else if (type == 1) {             /* global */
             int32_t sv = item_value(d + i + 1, size, 1);
             switch (tag) {
-            case 0x0: usage_page = (uint16_t)val; break;
+            case 0x0: usage_page = (uint16_t)val; break;   /* until the next one */
             case 0x1: lmin = sv; break;
             case 0x2: lmax = sv; break;
             case 0x7: rsize = (uint32_t)val; break;
@@ -137,18 +222,65 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, struct hid_pad *pad) {
         snprintf(pad->why, sizeof pad->why, "no top-level Application collection");
         return 0;
     }
-    for (unsigned k = 0; k < pad->n; k++)
-        if (pad->fields[k].report_id) pad->report_id = pad->fields[k].report_id;
     if (!pad->n) {
         if (!pad->why[0])
             snprintf(pad->why, sizeof pad->why, "a gamepad collection with no input fields");
         return 0;
     }
+    pad->why[0] = 0;                        /* a gamepad was found: the others are fine */
     for (unsigned k = 0; k < pad->n; k++) {
         unsigned end = pad->fields[k].bit_offset + pad->fields[k].size * pad->fields[k].count;
         if (end > pad->payload_bits) pad->payload_bits = (uint16_t)end;
     }
     return 1;
+}
+
+/* ── text for the log ───────────────────────────────────────────────────── */
+
+static const char *gi_name(uint8_t gi) {
+    static const char *const names[] = {
+        "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3",
+        "View", "Menu", "Guide", "Share", "Up", "Down", "Left", "Right"
+    };
+    return gi < sizeof names / sizeof names[0] ? names[gi] : "?";
+}
+
+const char *hid_map_text(const struct hid_pad *pad, char *buf, size_t len) {
+    size_t o = 0;
+    buf[0] = 0;
+    for (unsigned u = 1; u < HID_USAGE_MAP; u++) {
+        if (!pad->map[u]) continue;
+        int w = snprintf(buf + o, o < len ? len - o : 0, "%s%s=b%u",
+                         o ? " " : "", gi_name(pad->map[u]), u);
+        if (w > 0) o += (size_t)w;
+        if (o >= len) break;
+    }
+    return buf;
+}
+
+const char *hid_axes_text(const struct hid_pad *pad, char *buf, size_t len) {
+    size_t o = 0;
+    buf[0] = 0;
+    for (unsigned i = 0; i < pad->n && o < len; i++) {
+        const struct hid_field *f = &pad->fields[i];
+        const char *name = 0;
+        if (f->usage_page == 0x01) {
+            switch (f->usage) {
+            case 0x30: name = "X"; break;  case 0x31: name = "Y"; break;
+            case 0x32: name = "Rx"; break; case 0x33: name = "Rx"; break;
+            case 0x35: name = "Ry"; break; case 0x34: name = "Ry"; break;
+            case 0x39: name = "hat"; break;
+            }
+        } else if (f->usage_page == 0x02) {
+            if (f->usage == 0xc5) name = "LT";      /* brake */
+            if (f->usage == 0xc4) name = "RT";      /* accelerator */
+        }
+        if (!name) continue;
+        int w = snprintf(buf + o, o < len ? len - o : 0, "%s%s=%ld..%ld", o ? " " : "",
+                         name, (long)f->logical_min, (long)f->logical_max);
+        if (w > 0) o += (size_t)w;
+    }
+    return buf;
 }
 
 /* ── decoding ───────────────────────────────────────────────────────────── */
@@ -172,11 +304,6 @@ static uint8_t axis(uint32_t v, int32_t lo, int32_t hi) {
     if (d > span) d = span;
     return (uint8_t)(((int64_t)d * 255 + span / 2) / span);
 }
-
-/* Button page usages, in the order every Xbox-layout pad uses them. */
-static const int button_map[] = {
-    GI_A, GI_B, GI_X, GI_Y, GI_LB, GI_RB, GI_VIEW, GI_MENU, GI_LS, GI_RS, GI_XBOX
-};
 
 static void hat_to_buttons(uint32_t v, struct gc_input *out) {
     static const uint32_t d[8] = {
@@ -232,11 +359,12 @@ int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
                 case 0x93: if (v) out->buttons |= GI_BIT(GI_LEFT); used = 1; break;
                 }
             } else if (f->usage_page == 0x02) {     /* Simulation Controls */
-                if (usage == 0xc4) { out->lt = axis(v, f->logical_min, f->logical_max); used = 1; }
-                if (usage == 0xc5) { out->rt = axis(v, f->logical_min, f->logical_max); used = 1; }
+                if (usage == 0xc5) { out->lt = axis(v, f->logical_min, f->logical_max); used = 1; }
+                if (usage == 0xc4) { out->rt = axis(v, f->logical_min, f->logical_max); used = 1; }
             } else if (f->usage_page == 0x09) {     /* Button */
-                if (usage >= 1 && usage <= sizeof button_map / sizeof button_map[0]) {
-                    if (v) out->buttons |= GI_BIT(button_map[usage - 1]);
+                uint8_t gi = usage < HID_USAGE_MAP ? pad->map[usage] : 0;
+                if (gi) {
+                    if (v) out->buttons |= GI_BIT(gi);
                     used = 1;
                 }
             }
