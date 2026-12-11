@@ -105,6 +105,36 @@ int main(void) {
     CHECK_EQ(id.iface_index, 1);
     CHECK_EQ(id.in_ep, 0x82);
 
+    /* ── the buses the console actually showed, so the paths cannot be confused ── */
+    /* 2dc8:3107 IDLE: one HID interface 03/00/00 with a 64-byte IN. The DualShock 4
+     * guess takes it and XInput cannot (there is no vendor interface in it). The Switch
+     * rule would also take this shape — which is why the guard only ever asks the Switch
+     * protocol by its id (057e:2009), never as an interface guess. */
+    reset(1); iface(0, 0, 2, 0x03, 0x00, 0x00);
+    ep(0x81, 0x03, 64, 8); ep(0x02, 0x03, 64, 8);
+    CHECK_EQ(parse(GC_KIND_DS4, &id), GC_USB_YES);
+    CHECK_EQ((int)id.iface_index, 0);
+    CHECK(parse(GC_KIND_XINPUT, &id) != GC_USB_YES);
+
+    /* 2dc8:3106 X-mode: the pad on the vendor interface 0xff/0x5d/0x01 (32-byte IN), a
+     * boot keyboard 03/01/01 next to it. XInput is the pick, and the keyboard can never
+     * be read as a DualShock 4 (its subclass/protocol are not 0). */
+    reset(2);
+    iface(0, 0, 2, 0xff, 0x5d, 0x01); ep(0x81, 0x03, 32, 1); ep(0x02, 0x03, 32, 1);
+    iface(1, 0, 1, 0x03, 0x01, 0x01); ep(0x83, 0x03, 16, 8);
+    CHECK_EQ(parse(GC_KIND_XINPUT, &id), GC_USB_YES);
+    CHECK_EQ((int)id.iface_index, 0);
+    CHECK_EQ(id.in_ep, 0x81);
+    CHECK(parse(GC_KIND_DS4, &id) != GC_USB_YES);
+
+    /* 057e:2009 Switch: HID 03/00/00 with a 64-byte IN and an OUT on 0x01/0x02. That is
+     * the one shape the DualShock 4 rule also accepts, which is why the guard asks the
+     * Switch protocol first, by the id, before the interface guesses. */
+    reset(1); iface(0, 0, 2, 0x03, 0x00, 0x00);
+    ep(0x81, 0x03, 64, 1); ep(0x02, 0x03, 64, 1);
+    CHECK_EQ(parse(GC_KIND_SWITCH, &id), GC_USB_YES);
+    CHECK_EQ(parse(GC_KIND_DS4, &id), GC_USB_YES);
+
     /* ── refused ──────────────────────────────────────────────────────── */
     /* Storage (0x08) and hub (0x09) are named as such. */
     reset(1); iface(0, 0, 2, 0x08, 0x06, 0x50);

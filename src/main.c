@@ -248,6 +248,7 @@ struct slot {
     long arm_at, rearm_at;           /* when the IN transfer was armed, when it was last redone */
     long reap_at;                    /* last time a stale completion was reaped */
     int last_arm_err;                /* errno of the last failed arming, for the 5 s line */
+    int arm_fail_streak;             /* armings refused in a row: the console took the interface back */
     long announce_at;                /* "Press Xbox to connect", held back a second */
     int swallow_guide;               /* the Xbox press that made the pad is not sent again */
     long dev_mtime, mtime_check;     /* the node re-enumerates between adapter modes */
@@ -768,14 +769,21 @@ static int slot_read(struct slot *s) {
             r = ioctl(s->fd, USB_FS_START, &st);
             if (!read_arm_took(r)) {
                 s->last_arm_err = errno;
+                /* Four refusals in a row: the console's own driver has the interface
+                 * again. Closing the slot makes the scan detach and claim it afresh,
+                 * which is the only thing that worked. Re-arming for ever is what
+                 * left the pad silent with a live-looking log. */
+                if (++s->arm_fail_streak >= 4) return -3;
                 return 0;
             }
+            s->arm_fail_streak = 0;
             if (!s->reap_at || now - s->reap_at >= 1000) {
                 s->reap_at = now;
                 gc_log("%s: %s: read start busy (errno %d), stopped and re-armed",
                        s->path, kind_tag(s->id.kind), busy);
             }
         }
+        s->arm_fail_streak = 0;
         s->in_pending = 1;
         s->arm_at = now;
     }
@@ -1112,6 +1120,17 @@ static int parse_hid(struct slot *s, uint32_t len, long now) {
             gc_log("%s: hid: buttons 0x%04x axes lx=%u ly=%u rx=%u ry=%u lt=%u rt=%u",
                    s->path, s->in.buttons, s->in.lx, s->in.ly, s->in.rx, s->in.ry,
                    s->in.lt, s->in.rt);
+            {
+                /* The raw packet next to the decoded buttons: one press of one button
+                 * then says exactly which bit the pad used, and a shifted field is
+                 * visible instead of guessed. */
+                char hex[3 * 20 + 1];
+                size_t o = 0;
+                hex[0] = 0;
+                for (uint32_t i = 0; i < len && i < 16 && o + 3 < sizeof hex; i++)
+                    o += (size_t)snprintf(hex + o, sizeof hex - o, "%s%02x", i ? " " : "", s->buf[i]);
+                gc_log("%s: hid: raw %s", s->path, hex);
+            }
         }
     }
     return ok;
@@ -1365,6 +1384,36 @@ static int slot_open(struct slot *s, const char *path) {
     return 0;
 }
 
+/* Refusals in a row, per node path, and when the 15 s window started. Keyed by the path
+ * only — the rule in pad_rules.h never sees vid, pid or kind, so a backoff can never be
+ * a statement about a device. */
+struct node_fail { char path[32]; int fails; long at; };
+static struct node_fail g_node_fail[8];
+
+static struct node_fail *node_fail_for(const char *path) {
+    int empty = -1;
+    for (int i = 0; i < 8; i++) {
+        if (g_node_fail[i].path[0] && strcmp(g_node_fail[i].path, path) == 0)
+            return &g_node_fail[i];
+        if (!g_node_fail[i].path[0] && empty < 0) empty = i;
+    }
+    if (empty < 0) return NULL;              /* no room: the node is simply retried */
+    snprintf(g_node_fail[empty].path, sizeof g_node_fail[empty].path, "%s", path);
+    return &g_node_fail[empty];
+}
+
+static void node_refused(struct node_fail *nf, long now) {
+    if (!nf) return;
+    nf->fails = node_failed_again(nf->fails);
+    if (nf->fails >= NODE_BACKOFF_FAILS) nf->at = now;
+}
+
+static void node_worked(struct node_fail *nf) {
+    if (!nf) return;
+    nf->fails = 0;
+    nf->at = 0;
+}
+
 /* Read-only look for new controllers; bus 0 is internal (ugen0.2 is the
  * BT/Wi-Fi radio) and address 1 is a root hub: neither is ever opened. */
 static void scan(void) {
@@ -1384,13 +1433,17 @@ static void scan(void) {
         }
         if (busy) continue;
         if (!free_slot) break;
+        long now = now_ms();
+        struct node_fail *nf = node_fail_for(path);
+        if (nf && node_backoff_active(nf->fails, nf->at, now)) continue;
         int fd = open(path, O_RDONLY);
-        if (fd < 0) continue;
+        if (fd < 0) { node_refused(nf, now); continue; }
         struct gc_usb_identity id = {0};
         unsigned kind = gc_usb_inspect(fd, &id);
         if (!kind) {
             if (id.skip) skip_note(path, &id);
             close(fd);
+            node_refused(nf, now);
             continue;
         }
         if (id.kind == GC_KIND_DS4 && id.sony && !g_take_sony) {
@@ -1404,6 +1457,7 @@ static void scan(void) {
                 usb_string(fd, dev.iProduct, prod, sizeof prod);
             }
             close(fd);
+            node_worked(nf);                 /* left alone on purpose is not a failure */
             if (strstr(man, "8BitDo") || strstr(prod, "8BitDo"))
                 note_once(path, &id, DS4_MAC_HINT);
             else
@@ -1411,10 +1465,15 @@ static void scan(void) {
             continue;
         }
         close(fd);
-        if (slot_open(free_slot, path) == 0) failed[0] = '\0';
-        else if (strcmp(failed, path) != 0) {
-            gc_log("%s: cannot open the controller (errno %d)", path, errno);
-            snprintf(failed, sizeof(failed), "%s", path);
+        if (slot_open(free_slot, path) == 0) {
+            failed[0] = '\0';
+            node_worked(nf);
+        } else {
+            node_refused(nf, now);
+            if (strcmp(failed, path) != 0) {
+                gc_log("%s: cannot open the controller (errno %d)", path, errno);
+                snprintf(failed, sizeof(failed), "%s", path);
+            }
         }
     }
     if (dir) closedir(dir);
@@ -1514,6 +1573,7 @@ static int slot_poll(struct slot *s, long now) {
      * and it waits on the descriptor instead of asking COMPLETE in a loop. */
     int n = slot_read(s);
     if (n < 0) {
+        if (n == -3) { slot_close(s, "interface taken back", NULL); return 0; }
         if (n == -2) { slot_close(s, "USB errors", "Lost signal, reconnecting"); return 0; }
         usb_gone(s);
         return 0;

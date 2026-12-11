@@ -131,3 +131,25 @@ static inline int hid_desc_needs_reread(int parsed, int has_dx) {
 static inline int pad_alive(int read_error, int node_gone) {
     return !read_error && !node_gone;
 }
+
+/* ── a node that keeps failing ────────────────────────────────────────────────
+ * The scan walks /dev/ugenX.Y every couple of seconds. A node it cannot open or
+ * inspect is retried on every pass, and the empty 8BitDo adapter in IDLE answered the
+ * same read every 1.5 s: two lines, a toast, forever. After three refusals in a row the
+ * node is left alone for 15 s. The rule knows only the node path — never vid, pid or
+ * kind — so it can never be a statement about a device, and the count is dropped the
+ * first time the node opens. */
+#define NODE_BACKOFF_FAILS 3
+#define NODE_BACKOFF_MS   15000
+
+/* 1: do not touch this node now. The window starts at the failure that reached the
+ * limit, so the next attempt is no sooner than NODE_BACKOFF_MS after it. */
+static inline int node_backoff_active(int fails, long failed_at, long now) {
+    return fails >= NODE_BACKOFF_FAILS && failed_at != 0 && now - failed_at < NODE_BACKOFF_MS;
+}
+
+/* One more refusal on the node. The count stops at the limit, so it never overflows, and
+ * a refusal after an expired window starts a fresh one. */
+static inline int node_failed_again(int fails) {
+    return fails < NODE_BACKOFF_FAILS ? fails + 1 : NODE_BACKOFF_FAILS;
+}

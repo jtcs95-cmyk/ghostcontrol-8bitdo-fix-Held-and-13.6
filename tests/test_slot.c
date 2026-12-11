@@ -324,9 +324,44 @@ static void scenario_self_described_pad_skips_the_trial(void) {
     CHECK_EQ(pad_hid_beats_ds4(GC_KIND_HID, 0), 0);
 }
 
+/* The scan walks the bus every couple of seconds. A node refused three times in a row is
+ * left alone for 15 s — the whole answer to the empty adapter's log spam, and it knows
+ * nothing about the device: only the path (main.c keeps the per-path counter). */
+static void scenario_node_backoff(void) {
+    const long t0 = 1000000;
+    int fails = 0;
+    long at = 0;
+
+    CHECK_EQ(node_backoff_active(fails, at, t0), 0);       /* fresh node: touched */
+    fails = node_failed_again(fails);                      /* 1st refusal */
+    CHECK_EQ(fails, 1);
+    fails = node_failed_again(fails);                      /* 2nd */
+    CHECK_EQ(fails, 2);
+    CHECK_EQ(node_backoff_active(fails, at, t0), 0);        /* two is not a window yet */
+
+    fails = node_failed_again(fails);                      /* 3rd: the window starts here */
+    at = t0;
+    CHECK_EQ(fails, NODE_BACKOFF_FAILS);
+    CHECK_EQ(node_backoff_active(fails, at, t0), 1);
+    CHECK_EQ(node_backoff_active(fails, at, t0 + NODE_BACKOFF_MS - 1), 1);
+    /* The fourth attempt is not before the window is over. */
+    CHECK_EQ(node_backoff_active(fails, at, t0 + NODE_BACKOFF_MS), 0);
+
+    /* A refusal after the window starts a fresh one, and the count does not run away. */
+    fails = node_failed_again(fails);
+    CHECK_EQ(fails, NODE_BACKOFF_FAILS);
+    CHECK_EQ(node_failed_again(99), NODE_BACKOFF_FAILS);
+
+    /* The first success drops everything: the node is touched at once. */
+    CHECK_EQ(node_backoff_active(0, 0, t0), 0);
+    /* And a window is never open on a node that never failed. */
+    CHECK_EQ(node_backoff_active(0, t0, t0), 0);
+}
+
 int main(void) {
     scenario_hid_is_not_closed_for_silence();
     scenario_self_described_pad_skips_the_trial();
+    scenario_node_backoff();
     scenario_truncated_descriptor_is_reread();
     scenario_ds4_needs_the_format_first();
     scenario_read_armed_too_long();
