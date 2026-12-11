@@ -252,6 +252,7 @@ static struct slot g_slots[MAX_SLOTS];
  * never nested (a pad made or deleted from inside waits plainly), and not
  * while every controller is being released for rest mode or a stop. */
 static int slot_poll(struct slot *s, long now);
+static const char *type_line(const struct slot *s);
 /* Recursion guard, not pad state: a pad made or deleted while another slot waits
  * polls the other slots, and one of them must not start the same dance again. */
 static int g_in_console;
@@ -413,7 +414,7 @@ static int pad_create(struct slot *s) {
     int kfd = klog_open(s);
     if (kfd < 0) {
         gc_log("kernel log unavailable (errno %d): no pad created", errno);
-        notify((int)(s - g_slots) + 1, "Could not connect, retrying in 10 s");
+        notify((int)(s - g_slots) + 1, "Could not connect, retrying in 10 s\n%s", type_line(s));
         return -1;
     }
     klog_read(s, kfd, 2000, 0, 300);       /* older ids are not ours */
@@ -424,7 +425,7 @@ static int pad_create(struct slot *s) {
     if (!id) {
         s->lost = 1;
         gc_log("pad created (0x%08x) but its id never arrived: restart needed", (unsigned)ret);
-        notify(0, "Connection failed. Restart GhostControl");
+        notify(0, "Connection failed. Restart GhostControl\n%s", type_line(s));
         return -1;
     }
     s->pad = (int32_t)(id & 0xffffffffu);
@@ -446,7 +447,7 @@ static void pad_delete(struct slot *s, const char *toast) {
     gc_log("%s: pad deleted (0x%08x)", s->path, (unsigned)r);
     s->pad = -1;
     if (toast && !g_stop && !g_sleeping)
-        notify((int)(s - g_slots) + 1, "%s", toast);
+        notify((int)(s - g_slots) + 1, "%s\n%s", toast, type_line(s));
 }
 
 /* ── Per-controller mapping ───────────────────────────────────────────────
@@ -545,7 +546,7 @@ static void cycle_profile(struct slot *s, int dir) {
     for (int i = 0; i < n; i++) if (strcmp(names[i], s->profile) == 0) cur = i;
     use_profile(s, names[(cur + dir + n) % n]);
     store_ctrl(s);
-    notify((int)(s - g_slots) + 1, "Profile: %s", s->profile);
+    notify((int)(s - g_slots) + 1, "Profile: %s\n%s", s->profile, type_line(s));
 }
 
 static void inject(struct slot *s, long now) {
@@ -876,6 +877,19 @@ static const struct pad_ops *ops_of(unsigned kind) {
     return kind < sizeof g_ops / sizeof g_ops[0] ? &g_ops[kind] : &g_ops[0];
 }
 
+/* What the user is told about the pad they hold: the kind we recognised and its id.
+ * A pad that gave us its own layout says so — that is the difference between "it
+ * works by luck" and "we mapped its descriptor". */
+static const char *type_line(const struct slot *s) {
+    static char buf[80];
+    const struct pad_ops *ops = ops_of(s->id.kind);
+    if (s->id.kind == GC_KIND_HID)
+        snprintf(buf, sizeof buf, "%s \xc2\xb7 %04x:%04x \xc2\xb7 map from descriptor",
+                 ops->name, s->id.vid, s->id.pid);
+    else
+        snprintf(buf, sizeof buf, "%s \xc2\xb7 %04x:%04x", ops->name, s->id.vid, s->id.pid);
+    return buf;
+}
 
 
 /* Said once, in two places (the scan and the start-up sweep): keep it in one string. */
@@ -1150,7 +1164,7 @@ static void maybe_create_pad(struct slot *s, long now) {
     long after = now_ms();
     s->swallow_guide = 1;                  /* the press that made it is not sent again */
     s->last_rx = after;                    /* not polled while its pad was made */
-    notify((int)(s - g_slots) + 1, "Connected");
+    notify((int)(s - g_slots) + 1, "Connected\n%s", type_line(s));
 }
 
 static void handle_report(struct slot *s, long now) {
@@ -1200,7 +1214,7 @@ static int slot_poll(struct slot *s, long now) {
     }
     if (s->announce_at && now >= s->announce_at) {
         s->announce_at = 0;
-        notify((int)(s - g_slots) + 1, "Press Xbox to connect");
+        notify((int)(s - g_slots) + 1, "Press Xbox to connect\n%s", type_line(s));
     }
     /* One transfer at a time: this call re-arms only after the previous one completed,
      * and it waits on the descriptor instead of asking COMPLETE in a loop. */
