@@ -41,6 +41,7 @@
 #include "switch_pad.h"
 #include "ds4_pad.h"
 #include "hid_pad.h"
+#include "pad_rules.h"
 #include "xinput_pad.h"
 #include "gip_pad.h"
 #include "usb_io.h"
@@ -231,6 +232,7 @@ struct slot {
     int swallow_guide;               /* the Xbox press that made the pad is not sent again */
     long dev_mtime, mtime_check;     /* the node re-enumerates between adapter modes */
     long trial_until;                /* taken on trial: no report in 1 s, hand it back */
+    long why_at;                     /* when the last "pad not made" line was said */
     unsigned ds4_ok;                 /* DualShock 4: valid reports in a row */
     unsigned ds4_seen;               /* DualShock 4: reports seen at all during the trial */
     int first_arm;                   /* the first arming after open aborts a stale transfer */
@@ -763,7 +765,6 @@ struct pad_ops {
     int (*open)(struct slot *s, int fd, const struct gc_usb_identity *id, long now);
     int (*parse)(struct slot *s, uint32_t len, long now);
     unsigned make_mask;            /* which presses make the pad */
-    int silence_closes;            /* 5 s of silence means the device is gone */
     int reopen_after_claim;        /* Switch: the HID driver takes the interface once */
     uint16_t fixed_packet;         /* 0: anything up to 64 bytes */
     long idle_release_ms;          /* silence after which the pad is let go; 0 = never */
@@ -870,16 +871,16 @@ static int parse_xinput(struct slot *s, uint32_t len, long now) {
 }
 static const struct pad_ops g_ops[] = {
     /* GC_KIND_NONE: never opened, only gives the default name */
-    { "Xbox controller",      NULL,         NULL,            GI_BIT(GI_XBOX),                 1, 0, 0, 0 },
-    { "8BitDo (Switch mode)", open_switch,  parse_switch,   GI_BIT(GI_XBOX),                 1, 1, 64, 0 },  /* GC_KIND_SWITCH */
-    { "Xbox controller",      open_gip,     parse_gip,      GI_BIT(GI_XBOX),                 0, 0, 0, 0 },   /* GC_KIND_GIP */
-    { "DualShock 4",          open_ds4,     parse_ds4,      GI_BIT(GI_XBOX),                 1, 0, 0, 0 },   /* GC_KIND_DS4 */
+    { "Xbox controller",      NULL,         NULL,            GI_BIT(GI_XBOX),                 0, 0, 0 },
+    { "8BitDo (Switch mode)", open_switch,  parse_switch,   GI_BIT(GI_XBOX),                 1, 64, 0 },  /* GC_KIND_SWITCH */
+    { "Xbox controller",      open_gip,     parse_gip,      GI_BIT(GI_XBOX),                 0, 0, 0 },   /* GC_KIND_GIP */
+    { "DualShock 4",          open_ds4,     parse_ds4,      GI_BIT(GI_XBOX),                 0, 0, 0 },   /* GC_KIND_DS4 */
     /* Guide may be missing on some XInput pads, so Start makes the pad too. Nothing else
      * does: A, B or a stick after a log-out must not bring it back. */
-    { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
+    { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
     /* Any other pad that describes itself: any button makes the pad, because we do
      * not know the layout well enough to insist on Guide. */
-    { "HID controller",       open_hid,     parse_hid,      0xffffffffu, 1, 0, 0, 0 },   /* GC_KIND_HID */
+    { "HID controller",       open_hid,     parse_hid,      0xffffffffu, 0, 0, 0 },   /* GC_KIND_HID */
 };
 static const struct pad_ops *ops_of(unsigned kind) {
     return kind < sizeof g_ops / sizeof g_ops[0] ? &g_ops[kind] : &g_ops[0];
@@ -1149,25 +1150,30 @@ static void scan(void) {
  * at the pads that already exist: a young one means a dialog may still be up. */
 static int dialog_may_be_open(long now) {
     for (int i = 0; i < MAX_SLOTS; i++)
-        if (g_slots[i].used && g_slots[i].pad >= 0 && now - g_slots[i].made_at < 15000)
+        if (g_slots[i].used && pad_dialog_open(g_slots[i].pad, g_slots[i].made_at, now))
             return 1;
     return 0;
 }
 
 static void maybe_create_pad(struct slot *s, long now) {
-    /* The console turned this pad off with a button still held, and the reports keep
-     * carrying it: a new pad waits for the release, then the usual press makes it. One
-     * rule for every protocol, and no timer — only "everything is up". */
-    if (s->wait_release) {
-        if (s->in.buttons != 0) return;
-        s->wait_release = 0;
+    uint32_t mask = ops_of(s->id.kind)->make_mask;
+    int clear_wait = 0;
+    const char *why = pad_block_reason(s->wait_release, s->in.buttons, mask, s->lost,
+                                       g_in_console, now, s->retry_at,
+                                       dialog_may_be_open(now), &clear_wait);
+    if (clear_wait) s->wait_release = 0;
+    if (why) {
+        /* Once a second at most: a pad that will not come up has to be visible, but a
+         * silent button should not fill the log. */
+        if (!s->why_at || now - s->why_at >= 1000) {
+            s->why_at = now;
+            if (!strcmp(why, "retry"))
+                gc_log("%s: pad not made: retry in %ld ms", s->path, s->retry_at - now);
+            else
+                gc_log("%s: pad not made: %s", s->path, why);
+        }
+        return;
     }
-    /* A Switch pad belongs to nobody until the Xbox press that the console answers
-     * with "who is using this". An XInput pad sends only on change and may never
-     * see a Guide press before the first game, so any button starts it. */
-    int wants = (s->in.buttons & ops_of(s->id.kind)->make_mask) != 0;
-    if (!wants || s->lost || g_in_console || now < s->retry_at) return;
-    if (dialog_may_be_open(now)) return;   /* one console dialog at a time */
     if (pad_create(s) != 0) { s->retry_at = now_ms() + 10000; return; }
     long after = now_ms();
     s->swallow_guide = 1;                  /* the press that made it is not sent again */
@@ -1245,16 +1251,23 @@ static int slot_poll(struct slot *s, long now) {
         handle_report(s, now);
     }
     /* Taken on trial: a device whose interface looked right but that never sent a
-     * usable report is handed back once, and not retried in this run. */
-    if (s->trial_until && now >= s->trial_until) {
-        const char *why = s->id.kind == GC_KIND_DS4
-                              ? (s->ds4_seen ? "not a DS4 (format)" : "not a DS4 (no report)")
-                              : "not an XInput pad (no report)";
-        s->trial_until = 0;
-        trial_mark(s->id.vid, s->id.pid, s->id.kind);
-        gc_log("%s: %s", s->path, why);
-        slot_close(s, "no report", NULL);
-        return 0;
+     * usable report. A wrong FORMAT is remembered (the same wrong kind is not tried
+     * again in this run); silence is not — a pad that missed its window once has to be
+     * tried again on the next scan, or it is dead for the whole run. */
+    {
+        int verdict = pad_trial_verdict(s->have_state, (int)s->ds4_seen, now, s->trial_until);
+        if (verdict == PAD_TRIAL_OK) {
+            s->trial_until = 0;
+        } else if (verdict == PAD_TRIAL_FORMAT || verdict == PAD_TRIAL_SILENT) {
+            int ds4 = s->id.kind == GC_KIND_DS4;
+            s->trial_until = 0;
+            if (pad_may_blacklist(verdict)) trial_mark(s->id.vid, s->id.pid, s->id.kind);
+            gc_log("%s: %s", s->path,
+                   verdict == PAD_TRIAL_FORMAT ? "not a DS4 (format)"
+                   : ds4 ? "not a DS4 (no report)" : "not an XInput pad (no report)");
+            slot_close(s, "no report", NULL);
+            return 0;
+        }
     }
     /* The dongle keeps sitting on USB after the pad is switched off, so silence is the
      * only hint that nobody is holding it. Only the virtual pad goes: the device stays
@@ -1272,7 +1285,7 @@ static int slot_poll(struct slot *s, long now) {
      * silence means nothing at all. Its slot lives while the node is there and the
      * reads do not fail — a real unplug shows up as an error or as a node that is
      * gone or re-enumerated (both checked every 200 ms). */
-    if (ops_of(s->id.kind)->silence_closes && now - s->last_rx > 5000) {
+    if (pad_silence_closes(s->id.kind) && now - s->last_rx > 5000) {
         slot_close(s, "no reports for 5 s", "Lost signal, reconnecting"); return 0;
     }
     if (s->pad >= 0 && s->have_state && now - s->last_inject >= REPEAT_MS) inject(s, now);

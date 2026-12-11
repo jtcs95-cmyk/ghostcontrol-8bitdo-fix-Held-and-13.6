@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * The rules that decide a slot's life, kept pure so they can be tested on a host:
+ * when a trial window is over, whether a refusal may be remembered, when a pad may be
+ * made, and when the silence of a pad means anything at all.
+ *
+ * Everything here is a question about numbers and flags; main.c owns the devices.
+ */
+#pragma once
+#include <stdint.h>
+#include "usb_guard.h"
+
+/* The console shows one "who is using this controller" dialog at a time, and a pad
+ * that was just made may still have one open. A pad older than 15 s cannot: the
+ * dialog is answered or gone by then, so this can never block for ever. */
+#define PAD_DIALOG_MS 15000
+
+static inline int pad_dialog_open(int pad, long made_at, long now) {
+    if (pad < 0 || made_at <= 0) return 0;
+    return now - made_at < PAD_DIALOG_MS;
+}
+
+/* NULL: go ahead and make the pad. Otherwise a short reason for the log.
+ * *clear_wait_release is set when the flag has done its job and may be dropped. */
+static inline const char *pad_block_reason(int wait_release, uint32_t buttons, uint32_t make_mask,
+                                           int lost, int in_console, long now, long retry_at,
+                                           int dialog_open, int *clear_wait_release) {
+    if (clear_wait_release) *clear_wait_release = 0;
+    if (wait_release) {
+        if (buttons) return "wait_release";
+        if (clear_wait_release) *clear_wait_release = 1;
+        return "no button";          /* released, but nothing pressed since */
+    }
+    if (lost) return "lost";
+    if (in_console) return "in console";
+    if (!(buttons & make_mask)) return "no button";
+    if (retry_at && now < retry_at) return "retry";
+    if (dialog_open) return "dialog";
+    return 0;
+}
+
+/* The "pad not made" line is throttled to one a second, otherwise a silent button
+ * fills the log. 0: say it now (why_at is the previous one, 0 when never said). */
+static inline int pad_should_log(long why_at, long now) {
+    return why_at == 0 || now - why_at >= 1000;
+}
+
+/* ── the trial window ───────────────────────────────────────────────────────
+ * A device is taken on trial when its interface looks right. 0: still waiting,
+ * 1: a usable report came (the slot keeps the device), 2: it answered but with the
+ * wrong format (DualShock 4), 3: nothing at all.
+ */
+enum { PAD_TRIAL_WAIT = 0, PAD_TRIAL_OK = 1, PAD_TRIAL_FORMAT = 2, PAD_TRIAL_SILENT = 3 };
+
+static inline int pad_trial_verdict(int have_state, int seen, long now, long trial_until) {
+    if (have_state) return PAD_TRIAL_OK;
+    if (!trial_until || now < trial_until) return PAD_TRIAL_WAIT;
+    return seen ? PAD_TRIAL_FORMAT : PAD_TRIAL_SILENT;
+}
+
+/* May a refused device be remembered, so the same wrong kind is not tried again in
+ * this run? Only a wrong FORMAT may: a device that was merely slow or busy has to be
+ * tried again on the next scan, or a pad that missed its window once is dead for the
+ * whole run — which is exactly how XInput used to die "every other time". */
+static inline int pad_may_blacklist(int verdict) {
+    return verdict == PAD_TRIAL_FORMAT;
+}
+
+/* Silence only means the device is gone for the protocols that stream by
+ * themselves (Switch, DualShock 4). An XInput pad and a GIP pad send on change: a
+ * quiet minute there is not absence, and closing them on silence was one of the ways
+ * XInput died. */
+static inline int pad_silence_closes(unsigned kind) {
+    return kind == GC_KIND_SWITCH || kind == GC_KIND_DS4;
+}
+
+/* Liveness of the slot itself: the device is gone when reads fail or the node
+ * disappears, never because no NEW report arrived. */
+static inline int pad_alive(int read_error, int node_gone) {
+    return !read_error && !node_gone;
+}

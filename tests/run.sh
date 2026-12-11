@@ -13,7 +13,7 @@ cflags="-O1 -Wall -Wextra -I $root/src -I $here/shim"
 
 mkdir -p "$build"
 
-names="test_xinput test_ds4 test_guard test_mapper test_hid"
+names="test_xinput test_ds4 test_guard test_mapper test_hid test_slot"
 declare -a failed=() passed=()
 
 for t in $names; do
