@@ -260,6 +260,13 @@ struct slot {
     int nintendo;                    /* page shows Nintendo labels (Switch protocol only) */
     struct gc_profile map;           /* mapping of that profile */
     struct gc_guide guide;           /* View + LB/RB profile switch */
+    /* HID pads only: the first three reports in hex, then one line per button change.
+     * A self-describing pad can decode into the wrong place, and without the raw bytes
+     * there is no way to see where. */
+    int hid_raw_left;
+    long hid_dbg_at;
+    uint32_t hid_dbg_buttons;
+    int hid_dbg_seen;
 };
 static struct slot g_slots[MAX_SLOTS];
 
@@ -942,11 +949,34 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
     if (s->hid.un_seen)
         gc_log("%s: hid: unhandled page=0x%04X usage=0x%02x report=0x%02x", s->path,
                s->hid.un_page, s->hid.un_usage, s->hid.un_report);
+    s->hid_raw_left = 3;                    /* the first three reports, in hex */
     return 0;
 }
 static int parse_hid(struct slot *s, uint32_t len, long now) {
-    (void)now;
-    return hid_decode(&s->hid, s->buf, len, &s->in) > 0;
+    int ok = hid_decode(&s->hid, s->buf, len, &s->in) > 0;
+    if (s->hid_raw_left > 0) {
+        char hex[3 * 64 + 1];
+        size_t o = 0;
+        s->hid_raw_left--;
+        hex[0] = 0;
+        for (uint32_t i = 0; i < len && i < 48 && o + 3 < sizeof hex; i++)
+            o += (size_t)snprintf(hex + o, sizeof hex - o, "%s%02x", i ? " " : "", s->buf[i]);
+        gc_log("%s: hid: report len=%u: %s%s", s->path, len, hex,
+               len > 48 ? " …" : "");
+    }
+    /* One line per change of the buttons, at most 20 a second: enough to see which bit
+     * a press lands on, not enough to fill the log while someone plays. */
+    if (ok && (!s->hid_dbg_seen || s->in.buttons != s->hid_dbg_buttons)) {
+        if (now - s->hid_dbg_at >= 50) {
+            s->hid_dbg_at = now;
+            s->hid_dbg_seen = 1;
+            s->hid_dbg_buttons = s->in.buttons;
+            gc_log("%s: hid: buttons 0x%04x axes lx=%u ly=%u rx=%u ry=%u lt=%u rt=%u",
+                   s->path, s->in.buttons, s->in.lx, s->in.ly, s->in.rx, s->in.ry,
+                   s->in.lt, s->in.rt);
+        }
+    }
+    return ok;
 }
 static int parse_xinput(struct slot *s, uint32_t len, long now) {
     (void)now;

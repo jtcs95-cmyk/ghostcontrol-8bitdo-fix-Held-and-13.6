@@ -317,6 +317,72 @@ static void test_dinput_live_descriptor(void) {
     CHECK_EQ(in.rt, 128);
 }
 
+/* The report id byte is a byte of the report, not a field: with a descriptor that says
+ * 85 01, byte 0 is the id and payload starts at byte 1; without it, byte 0 is already
+ * payload. A pad that decodes shifted by one shows exactly the live symptom (the wrong
+ * buttons in the menu, and sometimes no button at all). */
+static void test_report_id_offset(void) {
+    struct hid_pad pad;
+    struct gc_input in;
+    uint8_t r[16];
+
+    /* with the id */
+    CHECK_EQ(hid_parse_descriptor(dinput_desc, sizeof dinput_desc, 0x2dc8, 0x3105, &pad), 1);
+    CHECK_EQ(pad.report_id, 0x01);
+    memset(r, 0, sizeof r);
+    r[0] = 0x01;                                 /* id */
+    r[1] = 0x01;                                 /* Button 1 = A */
+    r[3] = 0x08;                                 /* hat centred */
+    CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
+    CHECK_EQ(in.buttons, GI_BIT(GI_A));          /* only A, nothing shifted */
+
+    /* a report whose first byte is not the id is not ours at all */
+    memset(r, 0, sizeof r);
+    r[0] = 0x02;
+    r[1] = 0x01;
+    r[3] = 0x08;
+    CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 0);
+
+    /* the same descriptor without 85 01: payload starts at byte 0 */
+    {
+        static uint8_t no_id[sizeof dinput_desc];
+        size_t n = 0, i = 0;
+        memcpy(no_id, dinput_desc, sizeof no_id);
+        /* drop the 85 01 item (two bytes) */
+        for (i = 0; i + 1 < sizeof no_id; i++) {
+            if (dinput_desc[i] == 0x85 && dinput_desc[i + 1] == 0x01) break;
+            no_id[n++] = dinput_desc[i];
+        }
+        for (i += 2; i < sizeof no_id; i++) no_id[n++] = dinput_desc[i];
+        CHECK_EQ(hid_parse_descriptor(no_id, n, 0x2dc8, 0x3105, &pad), 1);
+        CHECK_EQ(pad.report_id, 0);
+        memset(r, 0, sizeof r);
+        r[0] = 0x01;                             /* Button 1, no id byte */
+        r[2] = 0x08;                             /* hat centred */
+        CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
+        CHECK_EQ(in.buttons, GI_BIT(GI_A));
+    }
+}
+
+/* Hat right is right, not up-right and not a stick. */
+static void test_hat_directions(void) {
+    struct hid_pad pad;
+    struct gc_input in;
+    static const struct { uint8_t v; uint32_t bits; } cases[] = {
+        { 0, GI_BIT(GI_UP) }, { 2, GI_BIT(GI_RIGHT) }, { 4, GI_BIT(GI_DOWN) },
+        { 6, GI_BIT(GI_LEFT) }, { 8, 0 },
+    };
+    uint8_t r[16];
+    CHECK_EQ(hid_parse_descriptor(dinput_desc, sizeof dinput_desc, 0x2dc8, 0x3105, &pad), 1);
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        memset(r, 0, sizeof r);
+        r[0] = 0x01;
+        r[3] = cases[i].v;
+        CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
+        CHECK_EQ(in.buttons, cases[i].bits);
+    }
+}
+
 /* The table is data: a pad that follows the usual order has no row, the Nano has one,
  * and adding the next pad is one row plus one check here. */
 static void test_map_table(void) {
@@ -355,6 +421,8 @@ static void test_pick_interface(void) {
 
 int main(void) {
     test_dinput_live_descriptor();
+    test_report_id_offset();
+    test_hat_directions();
     test_map_table();
     test_pick_interface();
     test_parse_vendor();
