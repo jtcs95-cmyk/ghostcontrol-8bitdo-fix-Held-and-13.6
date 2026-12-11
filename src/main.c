@@ -894,21 +894,22 @@ static int open_ds4(struct slot *s, int fd, const struct gc_usb_identity *id, lo
 }
 static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
     static const uint8_t led[3] = { 0x01, 0x03, 0x02 };
-    (void)fd; (void)id; (void)now;
+    (void)id; (void)now;
     /* The one packet that starts the stream: 01 03 02 on the interrupt OUT (probed on
      * the console: 749 reports a second with it, zero without). LED-off and the
      * motors frame must never be sent — the dongle goes mute after LED-off. */
     if (s->out_open) {
-        int w = -EBUSY;
-        /* pad_send reaps a stale completion and stops the endpoint before it queues the
-         * packet, so one refusal here means the endpoint was still not free; two more
-         * tries a moment apart cover the claim settling. The dongle stays mute until
-         * this packet lands, and a mute dongle is what X-input looked like: no report,
-         * a slot closed every few seconds. */
+        int w = 0;
+        /* A previous run of this payload can leave a transfer queued on the OUT
+         * endpoint; every write then answers EBUSY and the dongle never gets its start
+         * packet, which looks exactly like a dead X-input. Abort whatever is queued
+         * before the first write, then try again a few times while the claim settles. */
+        struct usb_fs_stop stop_out = { .ep_index = 1 };
+        ioctl(fd, USB_FS_STOP, &stop_out);
         for (int i = 0; i < 3; i++) {
             if (i) nap(s, 40);
             w = pad_send(s, led, sizeof led);
-            if (w == 0) break;
+            if (w != 0) break;
         }
         /* The dongle stays mute without this packet, so its outcome is worth a line:
          * a refused write explains silence better than any guess. */
