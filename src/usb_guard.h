@@ -55,7 +55,7 @@ static inline int gc_usb_class_ok(unsigned c) {
 }
 
 static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
-                                      struct gc_usb_identity *result) {
+                                      int want_iface, struct gc_usb_identity *result) {
     unsigned seen[256] = {0}, count = 0, index = 0, last_alt = 0;
     unsigned declared = 0, actual = 0, in = 0, out = 0;
     int have_iface = 0, match = 0, found = 0;
@@ -80,7 +80,7 @@ static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
             }
             last_alt = d[3]; index = seen[d[2]] - 1;
             declared = d[4]; actual = 0; in = out = 0; have_iface = 1;
-            match = d[3] == 0 &&
+            match = d[3] == 0 && (want_iface < 0 || (int)d[2] == want_iface) &&
                     ((want == GC_KIND_SWITCH && d[5] == 3 && d[6] == 0 && d[7] == 0) ||
                      (want == GC_KIND_DS4 && d[5] == 3 && d[6] == 0 && d[7] == 0) ||
                      (want == GC_KIND_HID && d[5] == 3 && d[6] == 0 && d[7] == 0) ||
@@ -122,3 +122,7 @@ unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id);
 /* The same, ignoring the kinds whose bit is set in `skip` (1u << GC_KIND_*). A device
  * refused on trial as a DualShock 4 gets another look as a self-describing HID pad. */
 unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip);
+
+/* The same, but only the interface with this index may match (-1: any). Used when a
+ * device with two HID interfaces told us which one is the gamepad. */
+unsigned gc_usb_inspect_iface(int fd, struct gc_usb_identity *id, int want_iface);

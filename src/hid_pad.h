@@ -35,6 +35,7 @@ struct hid_pad {
      * (the Xbox Nano skips 3, 6, 9 and 10), so the table can come from an exception
      * list instead of the usual 1..11 order. */
     uint8_t map[HID_USAGE_MAP];
+    const char *map_name;      /* where the order came from, for the log */
     /* One line for the log: which top-level collections the descriptor has, in the
      * order they appear, e.g. "gamepad(0x01) keyboard(0x05) vendor(0xFF45/0x63)". */
     char collections[128];
@@ -55,6 +56,11 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
 /* 0: the report is not ours (wrong id or too short). 1: out is filled. */
 int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
                struct gc_input *out);
+
+/* Which of several parsed interfaces is the gamepad: the first one that parsed.
+ * -1 when none did. With two HID interfaces (the GameSir G7 SE) the first is often not
+ * the pad, so the choice is a rule, not a guess in the caller. */
+int hid_pick_interface(const struct hid_pad *cand, unsigned n);
 
 /* Text for the log: "A=b1 B=b2 X=b4 …" and "X=0..1023 Y=… LT=… hat=0..7". Both
  * return the buffer, which is never NULL for a parsed pad. */

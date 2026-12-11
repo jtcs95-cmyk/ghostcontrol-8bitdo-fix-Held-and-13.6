@@ -77,7 +77,7 @@ static char g_skip[96];
 /* One pass over the device's configurations looking for one kind.
  * 1: there and sane, `sel` filled; 0: not there; -1: storage or malformed. */
 static int try_kind(int fd, const struct usb_device_descriptor *dev,
-                    const struct usb_config_descriptor *active, unsigned want,
+                    const struct usb_config_descriptor *active, unsigned want, int want_iface,
                     struct gc_usb_identity *sel) {
     int active_seen = 0, active_match = 0;
     struct gc_usb_identity selected = {0};
@@ -88,7 +88,7 @@ static int try_kind(int fd, const struct usb_device_descriptor *dev,
         full.ugd_data = bytes; full.ugd_maxlen = sizeof(bytes); full.ugd_config_index = cfg;
         if (ioctl(fd, USB_GET_FULL_DESC, &full) != 0 || full.ugd_actlen > sizeof(bytes))
             return -1;
-        int r = gc_usb_parse_config(bytes, full.ugd_actlen, want, &cand);
+        int r = gc_usb_parse_config(bytes, full.ugd_actlen, want, want_iface, &cand);
         if (r < 0) return -1;                          /* storage or malformed */
         if (bytes[5] == active->bConfigurationValue) {
             if (active_seen++ || bytes[4] != active->bNumInterface ||
@@ -106,7 +106,7 @@ static int try_kind(int fd, const struct usb_device_descriptor *dev,
     return 1;
 }
 
-unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip) {
+static unsigned inspect(int fd, struct gc_usb_identity *id, unsigned skip, int want_iface) {
     struct usb_device_descriptor dev = {0};
     struct usb_config_descriptor active = {0};
     if (ioctl(fd, USB_GET_DEVICE_DESC, &dev) != 0 || dev.bLength != 18 ||
@@ -157,7 +157,7 @@ unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip) 
         if (!kinds[i]) continue;
         if (skip & (1u << kinds[i])) continue;
         if (i && kinds[i] == kinds[i - 1]) continue;
-        r = try_kind(fd, &dev, &active, kinds[i], &sel);
+        r = try_kind(fd, &dev, &active, kinds[i], want_iface, &sel);
         if (r < 0) refused = 1;
         if (r <= 0) continue;
         sel.kind = kinds[i]; sel.vid = vid; sel.pid = pid;
@@ -171,6 +171,14 @@ unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip) 
     return GC_KIND_NONE;
 }
 
+unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip) {
+    return inspect(fd, id, skip, -1);
+}
+
+unsigned gc_usb_inspect_iface(int fd, struct gc_usb_identity *id, int want_iface) {
+    return inspect(fd, id, 0, want_iface);
+}
+
 unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id) {
-    return gc_usb_inspect_mask(fd, id, 0);
+    return inspect(fd, id, 0, -1);
 }

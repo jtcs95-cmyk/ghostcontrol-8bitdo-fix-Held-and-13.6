@@ -16,6 +16,7 @@
 
 #include "hid_pad.h"
 #include "pad_rules.h"
+#include "pad_maps.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -242,7 +243,45 @@ static void test_decode_generic(void) {
     CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 0);   /* wrong report id */
 }
 
+/* The table is data: a pad that follows the usual order has no row, the Nano has one,
+ * and adding the next pad is one row plus one check here. */
+static void test_map_table(void) {
+    const struct pad_map *row = pad_map_find(0x045e, 0x0b4e);
+    CHECK(row != 0);
+    if (row) {
+        CHECK_STR_HAS(row->name, "Nano");
+        CHECK_EQ(row->btn[1], GI_A);
+        CHECK_EQ(row->btn[4], GI_X);
+        CHECK_EQ(row->btn[13], GI_XBOX);
+    }
+    CHECK(pad_map_find(0x045e, 0x0b4f) != 0);       /* the same pad over Bluetooth */
+    CHECK(pad_map_find(0x1234, 0x5678) == 0);       /* anything else: usual order */
+
+    /* A parsed pad of an unknown id gets the usual 1..11 order and says so. */
+    struct hid_pad pad;
+    CHECK_EQ(hid_parse_descriptor(pad_desc, sizeof pad_desc, 0x1234, 0x5678, &pad), 1);
+    CHECK_STR_HAS(pad.map_name, "standard");
+    CHECK_EQ(pad.map[3], GI_X);
+
+    struct hid_pad nano;
+    CHECK_EQ(hid_parse_descriptor(nano_desc, sizeof nano_desc, 0x045e, 0x0b4e, &nano), 1);
+    CHECK_STR_HAS(nano.map_name, "Nano");
+}
+
+/* Two HID interfaces: the first that is a gamepad is the one to use. */
+static void test_pick_interface(void) {
+    struct hid_pad cand[3];
+    CHECK_EQ(hid_parse_descriptor(vendor_desc, sizeof vendor_desc, 0, 0, &cand[0]), 0);
+    CHECK_EQ(hid_parse_descriptor(pad_desc, sizeof pad_desc, 0, 0, &cand[1]), 1);
+    CHECK_EQ(hid_pick_interface(cand, 2), 1);
+    /* none of them: -1, and the caller says why */
+    CHECK_EQ(hid_parse_descriptor(vendor_desc, sizeof vendor_desc, 0, 0, &cand[0]), 0);
+    CHECK_EQ(hid_pick_interface(cand, 1), -1);
+}
+
 int main(void) {
+    test_map_table();
+    test_pick_interface();
     test_parse_vendor();
     test_parse_gamepad();
     test_nano();

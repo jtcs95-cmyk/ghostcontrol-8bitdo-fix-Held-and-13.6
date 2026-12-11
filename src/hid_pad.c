@@ -17,6 +17,7 @@
  *    so an exception table by USB id goes first.
  */
 #include "hid_pad.h"
+#include "pad_maps.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -30,43 +31,21 @@ int hid_descriptor_ok(const uint8_t *d, int n) {
 
 /* ── buttons ────────────────────────────────────────────────────────────── */
 
-/* The usual order, used by every pad that numbers its buttons 1..11. */
-static void map_default(uint8_t *map) {
+/* The usual order, used by every pad that numbers its buttons 1..11. A pad that does
+ * not is a row in pad_maps.c — the parser never looks at an id itself. */
+static void map_from_table(struct hid_pad *pad, uint16_t vid, uint16_t pid) {
     static const uint8_t order[] = {
         GI_A, GI_B, GI_X, GI_Y, GI_LB, GI_RB, GI_VIEW, GI_MENU, GI_LS, GI_RS, GI_XBOX
     };
-    memset(map, 0, HID_USAGE_MAP);
-    for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) map[i + 1] = order[i];
-}
-
-/* Xbox Nano (wired 045e:0b4e, Bluetooth 045e:0b4f), from its own descriptor as
- * xpadneo reads it: A=1 B=2 X=4 Y=5 LB=7 RB=8 View=11 Menu=12 Guide=13 L3=14 R3=15.
- * Usages 3, 6, 9 and 10 do not exist on it, so the usual order would shift every
- * button by one from X on. */
-static const struct { uint16_t vid, pid; uint8_t usage, gi; } button_exceptions[] = {
-    { 0x045e, 0x0b4e,  1, GI_A },   { 0x045e, 0x0b4e,  2, GI_B },
-    { 0x045e, 0x0b4e,  4, GI_X },   { 0x045e, 0x0b4e,  5, GI_Y },
-    { 0x045e, 0x0b4e,  7, GI_LB },  { 0x045e, 0x0b4e,  8, GI_RB },
-    { 0x045e, 0x0b4e, 11, GI_VIEW },{ 0x045e, 0x0b4e, 12, GI_MENU },
-    { 0x045e, 0x0b4e, 13, GI_XBOX },{ 0x045e, 0x0b4e, 14, GI_LS },
-    { 0x045e, 0x0b4e, 15, GI_RS },
-    { 0x045e, 0x0b4f,  1, GI_A },   { 0x045e, 0x0b4f,  2, GI_B },
-    { 0x045e, 0x0b4f,  4, GI_X },   { 0x045e, 0x0b4f,  5, GI_Y },
-    { 0x045e, 0x0b4f,  7, GI_LB },  { 0x045e, 0x0b4f,  8, GI_RB },
-    { 0x045e, 0x0b4f, 11, GI_VIEW },{ 0x045e, 0x0b4f, 12, GI_MENU },
-    { 0x045e, 0x0b4f, 13, GI_XBOX },{ 0x045e, 0x0b4f, 14, GI_LS },
-    { 0x045e, 0x0b4f, 15, GI_RS },
-};
-
-static int map_exception(uint16_t vid, uint16_t pid, uint8_t *map) {
-    int any = 0;
-    for (unsigned i = 0; i < sizeof button_exceptions / sizeof button_exceptions[0]; i++) {
-        if (button_exceptions[i].vid != vid || button_exceptions[i].pid != pid) continue;
-        if (!any) memset(map, 0, HID_USAGE_MAP);
-        map[button_exceptions[i].usage] = button_exceptions[i].gi;
-        any = 1;
+    const struct pad_map *row = pad_map_find(vid, pid);
+    memset(pad->map, 0, HID_USAGE_MAP);
+    if (row) {
+        for (unsigned u = 1; u < PAD_MAP_BTN && u < HID_USAGE_MAP; u++) pad->map[u] = row->btn[u];
+        pad->map_name = row->name;
+        return;
     }
-    return any;
+    for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) pad->map[i + 1] = order[i];
+    pad->map_name = "standard Xbox order";
 }
 
 /* ── descriptor parsing ─────────────────────────────────────────────────── */
@@ -131,7 +110,7 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
     if (!d || !pad || n == 0) return 0;
     memset(pad, 0, sizeof *pad);
     memset(ib, 0, sizeof ib);
-    if (!map_exception(vid, pid, pad->map)) map_default(pad->map);
+    map_from_table(pad, vid, pid);
     while (i < n) {
         uint8_t prefix = d[i];
         unsigned size, type, tag;
@@ -233,6 +212,12 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
         if (end > pad->payload_bits) pad->payload_bits = (uint16_t)end;
     }
     return 1;
+}
+
+int hid_pick_interface(const struct hid_pad *cand, unsigned n) {
+    for (unsigned i = 0; i < n; i++)
+        if (cand[i].n > 0 && cand[i].payload_bits > 0) return (int)i;
+    return -1;
 }
 
 /* ── text for the log ───────────────────────────────────────────────────── */

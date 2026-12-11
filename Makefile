@@ -18,7 +18,7 @@ include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 CFLAGS  += -D__PROSPERO__ -Wall -Wextra -O2 -fPIC -fno-stack-protector
 LDFLAGS += -lScePad -lSceUserService -lSceAppInstUtil
 
-SRC := $(addprefix src/,main.c switch_pad.c ds4_pad.c xinput_pad.c gip_pad.c hid_pad.c hid_usb.c usb_guard.c mapper.c web.c shortcut.c mbus.c)
+SRC := $(addprefix src/,main.c switch_pad.c ds4_pad.c xinput_pad.c gip_pad.c hid_pad.c hid_usb.c pad_maps.c usb_guard.c mapper.c web.c shortcut.c mbus.c)
 
 .PHONY: all clean send
 all: $(TARGET)

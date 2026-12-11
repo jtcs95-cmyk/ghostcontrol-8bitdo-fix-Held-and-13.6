@@ -81,6 +81,22 @@ static int g_take_sony;
  * opened again in this run, so there is no reopen loop. */
 static struct { uint16_t vid, pid; unsigned kinds; } g_trial_bad[8];
 static int g_trial_bad_n;
+/* Which HID interface of a device turned out to be the gamepad. Two entries are not
+ * enough for a device with three, so this is a small list, not a flag. */
+static struct { uint16_t vid, pid; int iface; } g_hid_iface[8];
+static int hid_iface_get(uint16_t vid, uint16_t pid) {
+    for (int i = 0; i < 8; i++)
+        if (g_hid_iface[i].vid == vid && g_hid_iface[i].pid == pid) return g_hid_iface[i].iface;
+    return -1;
+}
+static void hid_iface_set(uint16_t vid, uint16_t pid, int iface) {
+    for (int i = 0; i < 8; i++)
+        if (g_hid_iface[i].vid == vid && g_hid_iface[i].pid == pid) { g_hid_iface[i].iface = iface; return; }
+    for (int i = 0; i < 8; i++)
+        if (!g_hid_iface[i].vid) { g_hid_iface[i].vid = vid; g_hid_iface[i].pid = pid;
+                                   g_hid_iface[i].iface = iface; return; }
+}
+
 static unsigned trial_mask(uint16_t vid, uint16_t pid) {
     for (int i = 0; i < g_trial_bad_n; i++)
         if (g_trial_bad[i].vid == vid && g_trial_bad[i].pid == pid) return g_trial_bad[i].kinds;
@@ -823,6 +839,44 @@ static int parse_ds4(struct slot *s, uint32_t len, long now) {
     (void)now;
     return ds4_handle_packet(s->buf, len, &s->in) > 0;
 }
+/* Read and parse the descriptor of every HID interface this device has. The first one
+ * that is a gamepad wins — the GameSir G7 SE has two, and the pad is not always the one
+ * the scan met first. Read-only: descriptors only. -1 when none of them is a gamepad. */
+static int probe_hid_ifaces(struct slot *s, int fd, const struct gc_usb_identity *id,
+                            struct hid_pad *out) {
+    uint8_t cfg[1024];
+    struct usb_gen_descriptor full;
+    int best = -1;
+    memset(cfg, 0, sizeof cfg);
+    memset(&full, 0, sizeof full);
+    full.ugd_data = cfg; full.ugd_maxlen = sizeof cfg; full.ugd_config_index = 0;
+    if (ioctl(fd, USB_GET_FULL_DESC, &full) != 0) return -1;
+    unsigned n = full.ugd_actlen > sizeof cfg ? sizeof cfg : full.ugd_actlen;
+    for (unsigned i = 0; i + 8 < n;) {
+        unsigned len = cfg[i];
+        if (len < 2) break;
+        if (cfg[i + 1] == 4 && len >= 9 && cfg[i + 5] == 0x03 &&
+            (int)cfg[i + 2] != (int)id->iface_index && (int)cfg[i + 2] != best) {
+            unsigned iface = cfg[i + 2];
+            uint8_t d[1024];
+            int dlen, tries = 0;
+            dlen = hid_read_report_descriptor(fd, iface, d, sizeof d, &tries);
+            if (dlen <= 0 || !hid_descriptor_ok(d, dlen)) {
+                gc_log("%s: hid: iface %u rejected (descriptor %d after %d attempt(s))",
+                       s->path, iface, dlen, tries);
+            } else if (!hid_parse_descriptor(d, (size_t)dlen, id->vid, id->pid, out)) {
+                gc_log("%s: hid: iface %u rejected (%s)", s->path, iface,
+                       out->why[0] ? out->why : "not a gamepad");
+            } else {
+                gc_log("%s: hid: iface %u is the gamepad", s->path, iface);
+                best = (int)iface;
+            }
+        }
+        i += len;
+    }
+    return best;
+}
+
 static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
     uint8_t d[1024];
     int n, tries = 0;
@@ -842,9 +896,18 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
         return -1;
     }
     if (!hid_parse_descriptor(d, (size_t)n, id->vid, id->pid, &s->hid)) {
-        gc_log("%s: HID %04x:%04x: %s", s->path, id->vid, id->pid,
+        gc_log("%s: hid: iface %u rejected (%s)", s->path, id->iface_index,
                s->hid.why[0] ? s->hid.why : "not a gamepad");
-        if (pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD)) trial_mark(id->vid, id->pid, GC_KIND_HID);
+        /* Another interface of the same device may be the pad: look, remember it, and
+         * let the next scan open the device on THAT interface. */
+        int other = probe_hid_ifaces(s, fd, id, &s->hid);
+        if (other >= 0 && other != (int)id->iface_index) {
+            hid_iface_set(id->vid, id->pid, other);
+            slot_close(s, "gamepad on another interface", NULL);
+            return -1;
+        }
+        if (pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD) && other < 0)
+            trial_mark(id->vid, id->pid, GC_KIND_HID);
         slot_close(s, "not a gamepad", NULL);
         return -1;
     }
@@ -856,7 +919,8 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
     gc_log("%s: hid: using gamepad report 0x%02x", s->path, s->hid.report_id);
     {
         char map[160], axes[160];
-        gc_log("%s: hid: map %s", s->path, hid_map_text(&s->hid, map, sizeof map));
+        gc_log("%s: hid: map %s (%s)", s->path, hid_map_text(&s->hid, map, sizeof map),
+               s->hid.map_name ? s->hid.map_name : "?");
         gc_log("%s: hid: axes %s", s->path, hid_axes_text(&s->hid, axes, sizeof axes));
     }
     if (s->hid.un_seen)
@@ -948,10 +1012,19 @@ static int open_controller(const char *path, struct gc_usb_identity *id) {
     int fd = open(path, O_RDWR);
     if (fd < 0) return -1;
     int iface;
-    if (!gc_usb_inspect(fd, id)) {
-        skip_note(path, id);
-        close(fd);
-        return -1;
+    {
+        /* A HID device with two interfaces: remember which one was the gamepad last
+         * time and open that one, instead of meeting the wrong one again. */
+        struct usb_device_descriptor dd;
+        int want = -1;
+        memset(&dd, 0, sizeof dd);
+        if (ioctl(fd, USB_GET_DEVICE_DESC, &dd) == 0)
+            want = hid_iface_get(UGETW(dd.idVendor), UGETW(dd.idProduct));
+        if (!(want >= 0 ? gc_usb_inspect_iface(fd, id, want) : gc_usb_inspect(fd, id))) {
+            skip_note(path, id);
+            close(fd);
+            return -1;
+        }
     }
     /* A device refused on trial is tried as the next kind instead of being dropped:
      * a pad refused as a DualShock 4 may still describe itself as a HID gamepad. */

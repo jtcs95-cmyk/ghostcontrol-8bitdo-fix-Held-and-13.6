@@ -45,7 +45,7 @@ static void fix_len(void) {
 static int parse(unsigned want, struct gc_usb_identity *id) {
     fix_len();
     memset(id, 0, sizeof *id);
-    return gc_usb_parse_config(buf, len, want, id);
+    return gc_usb_parse_config(buf, len, want, -1, id);
 }
 
 /* The device class gate: the Xbox Nano reports 0xef (composite) and its pad sits on a
@@ -137,14 +137,14 @@ int main(void) {
     buf[2] = (uint8_t)((len + 8) & 0xff);
     buf[3] = (uint8_t)(((len + 8) >> 8) & 0xff);
     memset(&id, 0, sizeof id);
-    CHECK_EQ(gc_usb_parse_config(buf, len, GC_KIND_DS4, &id), GC_USB_INVALID);
+    CHECK_EQ(gc_usb_parse_config(buf, len, GC_KIND_DS4, -1, &id), GC_USB_INVALID);
 
     /* A descriptor that walks off its own end. */
     reset(1); iface(0, 0, 1, 0x03, 0x00, 0x00); ep(0x81, 0x03, 64, 1);
     fix_len();
     len -= 3;                                  /* cut the endpoint in half */
     memset(&id, 0, sizeof id);
-    CHECK_EQ(gc_usb_parse_config(buf, len, GC_KIND_DS4, &id), GC_USB_INVALID);
+    CHECK_EQ(gc_usb_parse_config(buf, len, GC_KIND_DS4, -1, &id), GC_USB_INVALID);
 
     /* alt != 0 on the first interface: refused (the pad never sits on an alt). */
     reset(1); iface(0, 1, 1, 0x03, 0x00, 0x00); ep(0x81, 0x03, 64, 1);
@@ -159,8 +159,8 @@ int main(void) {
 
     /* Nothing at all, and NULL. */
     memset(&id, 0, sizeof id);
-    CHECK_EQ(gc_usb_parse_config(NULL, 32, GC_KIND_DS4, &id), GC_USB_INVALID);
-    CHECK_EQ(gc_usb_parse_config(buf, 8, GC_KIND_DS4, &id), GC_USB_INVALID);
+    CHECK_EQ(gc_usb_parse_config(NULL, 32, GC_KIND_DS4, -1, &id), GC_USB_INVALID);
+    CHECK_EQ(gc_usb_parse_config(buf, 8, GC_KIND_DS4, -1, &id), GC_USB_INVALID);
 
     if (fails) { printf("test_guard: %d check(s) failed\n", fails); return 1; }
     printf("test_guard: all checks passed\n");
