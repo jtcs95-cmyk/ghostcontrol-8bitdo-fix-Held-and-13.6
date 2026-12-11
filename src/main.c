@@ -802,12 +802,11 @@ static int open_ds4(struct slot *s, int fd, const struct gc_usb_identity *id, lo
 }
 static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
     static const uint8_t led[3] = { 0x01, 0x03, 0x02 };
-    (void)fd; (void)id;
+    (void)fd; (void)id; (void)now;
     /* The one packet that starts the stream: 01 03 02 on the interrupt OUT (probed on
      * the console: 749 reports a second with it, zero without). LED-off and the
      * motors frame must never be sent — the dongle goes mute after LED-off. */
     if (s->out_open) pad_send(s, led, sizeof led);
-    s->trial_until = now + XINPUT_TRIAL_MS;  /* the adapter needs longer than a DS4 */
     return 0;
 }
 static int parse_switch(struct slot *s, uint32_t len, long now) {
@@ -1194,12 +1193,6 @@ static void handle_report(struct slot *s, long now) {
         s->trial_until = 0;
     }
     s->have_state = 1;
-    if (s->id.kind == GC_KIND_XINPUT && s->trial_until) {
-        /* It talks: ours. Said once, because the window is cleared right here. */
-        gc_log("xinput: first report after %ld ms",
-               XINPUT_TRIAL_MS - (s->trial_until - now));
-        s->trial_until = 0;
-    }
     if (s->pad < 0) maybe_create_pad(s, now);
     else inject(s, now);
 }
@@ -1254,7 +1247,7 @@ static int slot_poll(struct slot *s, long now) {
      * usable report. A wrong FORMAT is remembered (the same wrong kind is not tried
      * again in this run); silence is not — a pad that missed its window once has to be
      * tried again on the next scan, or it is dead for the whole run. */
-    {
+    if (pad_trial_applies(s->id.kind)) {
         int verdict = pad_trial_verdict(s->have_state, (int)s->ds4_seen, now, s->trial_until);
         if (verdict == PAD_TRIAL_OK) {
             s->trial_until = 0;

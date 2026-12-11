@@ -10,6 +10,7 @@
 
 #include "pad_rules.h"
 #include "input.h"
+#include "ds4_pad.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -36,7 +37,8 @@ static void sim_reset(struct sim *m) {
 }
 
 /* One pass of "a report arrived": trial verdict, then maybe_create_pad. */
-static void sim_report(struct sim *m, uint32_t buttons, long now, long trial_until) {
+static void sim_report_mask(struct sim *m, uint32_t mask, uint32_t buttons, long now,
+                            long trial_until) {
     int verdict = pad_trial_verdict(m->have_state, m->seen, now, trial_until);
     if (verdict == PAD_TRIAL_FORMAT || verdict == PAD_TRIAL_SILENT) {
         if (pad_may_blacklist(verdict)) m->blacklisted++;
@@ -47,7 +49,7 @@ static void sim_report(struct sim *m, uint32_t buttons, long now, long trial_unt
     m->have_state = 1;
     if (m->pad >= 0) return;                     /* already there */
     int clear = 0;
-    const char *why = pad_block_reason(m->wait_release, buttons, MASK_XINPUT, m->lost, 0, now,
+    const char *why = pad_block_reason(m->wait_release, buttons, mask, m->lost, 0, now,
                                        m->retry_at, pad_dialog_open(m->pad, m->made_at, now),
                                        &clear);
     if (clear) m->wait_release = 0;
@@ -55,6 +57,10 @@ static void sim_report(struct sim *m, uint32_t buttons, long now, long trial_unt
     m->pad = 0x1234;
     m->made_at = now;
     m->made++;
+}
+
+static void sim_report(struct sim *m, uint32_t buttons, long now, long trial_until) {
+    sim_report_mask(m, MASK_XINPUT, buttons, now, trial_until);
 }
 
 /* 1. A report inside the window: the slot keeps the device and makes the pad. */
@@ -183,7 +189,65 @@ static void scenario_every_exit_is_named(void) {
     CHECK_EQ(pad_should_log(4000, 5000), 1);
 }
 
+/* XInput is recognised by its id: there is nothing to prove, so there is no trial
+ * window at all. Ten seconds of silence keep the slot exactly where it is. */
+static void scenario_xinput_has_no_trial(void) {
+    struct sim m;
+    CHECK_EQ(pad_trial_applies(GC_KIND_XINPUT), 0);
+    CHECK_EQ(pad_trial_applies(GC_KIND_GIP), 0);
+    CHECK_EQ(pad_trial_applies(GC_KIND_SWITCH), 0);
+    CHECK_EQ(pad_trial_applies(GC_KIND_HID), 0);
+    CHECK_EQ(pad_trial_applies(GC_KIND_DS4), 1);      /* only the DS4 guess needs proof */
+
+    sim_reset(&m);
+    long t = 0;
+    for (int i = 0; i < 100; i++) {                  /* ten seconds, nothing arrives */
+        t += 100;
+        CHECK_EQ(pad_alive(0, 0), 1);                /* reads are fine: the device is here */
+    }
+    CHECK_EQ(m.closed, 0);
+    CHECK_EQ(m.blacklisted, 0);
+    /* and when the pad finally speaks, the press makes it — no leftover timer */
+    sim_report(&m, GI_BIT(GI_XBOX), t + 10, 0);
+    CHECK_EQ(m.made, 1);
+    CHECK_EQ(m.closed, 0);
+}
+
+/* The DualShock 4 trial stays as it was: a device that never answers is handed back,
+ * but not remembered — only a wrong FORMAT is. */
+static void scenario_ds4_trial(void) {
+    long w = DS4_TRIAL_MS;
+    CHECK_EQ(pad_trial_verdict(0, 0, w + 1, w), PAD_TRIAL_SILENT);
+    CHECK_EQ(pad_may_blacklist(PAD_TRIAL_SILENT), 0);       /* silence: try again later */
+    CHECK_EQ(pad_trial_verdict(0, 1, w + 1, w), PAD_TRIAL_FORMAT);
+    CHECK_EQ(pad_may_blacklist(PAD_TRIAL_FORMAT), 1);       /* wrong format: remember */
+    CHECK_EQ(pad_trial_verdict(1, 1, w + 1, w), PAD_TRIAL_OK);
+    CHECK_EQ(pad_trial_verdict(0, 0, w - 1, w), PAD_TRIAL_WAIT);
+}
+
+/* A HID pad and an XInput pad side by side: two slots, each with its own state, and
+ * the console dialog is the only thing that serialises them. */
+static void scenario_hid_and_xinput_together(void) {
+    struct sim hid, xi;
+    sim_reset(&hid);
+    sim_reset(&xi);
+    sim_report_mask(&hid, 0xffffffffu, GI_BIT(GI_A), 1000, 0);   /* HID: any button */
+    CHECK_EQ(hid.made, 1);
+    CHECK_EQ(xi.made, 0);
+    /* The dialog may still be up, so the second pad waits — for at most 15 s. */
+    CHECK_EQ(pad_dialog_open(hid.pad, hid.made_at, 2000), 1);
+    CHECK_EQ(pad_dialog_open(hid.pad, hid.made_at, 1000 + PAD_DIALOG_MS), 0);
+    sim_report(&xi, GI_BIT(GI_XBOX), 1000 + PAD_DIALOG_MS, 0);
+    CHECK_EQ(xi.made, 1);
+    CHECK_EQ(hid.made, 1);                          /* the first slot is untouched */
+    CHECK_EQ(hid.closed, 0);
+    CHECK_EQ(xi.closed, 0);
+}
+
 int main(void) {
+    scenario_xinput_has_no_trial();
+    scenario_ds4_trial();
+    scenario_hid_and_xinput_together();
     scenario_report_inside_window();
     scenario_report_after_window();
     scenario_silent_three_cycles();

@@ -51,6 +51,14 @@ static inline int pad_should_log(long why_at, long now) {
  */
 enum { PAD_TRIAL_WAIT = 0, PAD_TRIAL_OK = 1, PAD_TRIAL_FORMAT = 2, PAD_TRIAL_SILENT = 3 };
 
+/* Which kinds are taken on trial at all. A DualShock 4 is a guess from the interface
+ * (any HID pad with a 64-byte IN looks like one), so it has to prove its format.
+ * XInput is recognised by its interface AND its id range — nothing to prove, and a
+ * window there was what closed working pads. */
+static inline int pad_trial_applies(unsigned kind) {
+    return kind == GC_KIND_DS4;
+}
+
 static inline int pad_trial_verdict(int have_state, int seen, long now, long trial_until) {
     if (have_state) return PAD_TRIAL_OK;
     if (!trial_until || now < trial_until) return PAD_TRIAL_WAIT;
