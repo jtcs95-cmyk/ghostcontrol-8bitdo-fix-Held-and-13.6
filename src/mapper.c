@@ -64,33 +64,22 @@ static int apply_combo(struct gc_combo *c, uint32_t *b, long now) {
     return c->mode == 2;
 }
 
-#define GUIDE_HOLD_MS    400
-#define GUIDE_TAP_FRAMES 4
-
 int mapper_profile_combo(struct gc_guide *g, uint32_t *b, long now) {
-    const uint32_t xbox = GI_BIT(GI_XBOX), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);
+    const uint32_t view = GI_BIT(GI_VIEW), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);
     uint32_t down = *b & ~g->prev;              /* pressed since last time */
     int dir = 0;
+    (void)now;
     g->prev = *b;
-    switch (g->mode) {
-    case 0:                                     /* idle */
-        if (down & xbox) { g->mode = 1; g->t0 = now; }
-        break;
-    case 1:                                     /* Xbox held, combo or not? */
-        if (down & (lb | rb)) { dir = (down & rb) ? 1 : -1; g->mode = 2; }
-        else if (!(*b & xbox)) { g->tap = GUIDE_TAP_FRAMES; g->mode = 0; }
-        else if (now - g->t0 >= GUIDE_HOLD_MS) g->mode = 3;
-        break;
-    case 2:                                     /* combo: swallow until all released */
-        if (!(*b & (xbox | lb | rb))) g->mode = 0;
-        else if ((*b & xbox) && (down & (lb | rb))) dir = (down & rb) ? 1 : -1;
-        break;
-    default:                                    /* plain hold */
-        if (!(*b & xbox)) g->mode = 0;
+    /* View + LB/RB only, and the Xbox button is never part of a combo: a PS press
+     * must reach the console at once, held for exactly as long as the button is. */
+    if (g->mode == 0) {
+        if ((*b & view) && (down & (lb | rb))) { dir = (down & rb) ? 1 : -1; g->mode = 1; }
+    } else if (!(*b & (view | lb | rb))) {
+        g->mode = 0;
+    } else if ((*b & view) && (down & (lb | rb))) {
+        dir = (down & rb) ? 1 : -1;
     }
-    if (g->mode == 1) *b &= ~xbox;
-    else if (g->mode == 2) *b &= ~(xbox | lb | rb);
-    if (g->mode == 0 && g->tap > 0) { *b |= xbox; g->tap--; }
+    if (g->mode) *b &= ~(view | lb | rb);       /* the chord is ours, not the game's */
     return dir;
 }
 

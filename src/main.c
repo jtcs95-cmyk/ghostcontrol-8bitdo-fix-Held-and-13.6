@@ -232,7 +232,7 @@ struct slot {
     char profile[PROFILE_NAME_MAX + 1];
     int nintendo;                    /* page shows Nintendo labels (Switch protocol only) */
     struct gc_profile map;           /* mapping of that profile */
-    struct gc_guide guide;           /* Xbox + LB/RB profile switch */
+    struct gc_guide guide;           /* View + LB/RB profile switch */
 };
 static struct slot g_slots[MAX_SLOTS];
 

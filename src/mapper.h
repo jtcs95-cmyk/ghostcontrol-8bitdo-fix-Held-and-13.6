@@ -35,17 +35,15 @@ struct gc_profile {
 struct gc_combo { int mode; uint32_t first, tap; int tap_frames; long t0; };
 
 void mapper_defaults(struct gc_profile *p);
-/* Xbox + RB = next profile, Xbox + LB = previous, one per controller. */
-struct gc_guide { int mode, tap; long t0; uint32_t prev; };
+/* View + RB = next profile, View + LB = previous, one per controller. */
+struct gc_guide { int mode; uint32_t prev; };
 
 /* Turn controller state into DualSense input. */
 void mapper_apply(const struct gc_profile *p, const struct gc_input *in,
                   struct gc_combo *combo, long now_ms, ScePadData *out);
-/* Watch for Xbox + LB/RB in *buttons and hide it from the game; returns +1
- * (next profile), -1 (previous) or 0. No adapter combo uses the Xbox button
- * (they are all View + something), so it cannot change the adapter's mode.
- * A lone Xbox press is held back until it is clear it is not a combo: a tap
- * is replayed, a hold passes through after 400 ms. */
+/* Watch for View + LB/RB in *buttons and hide that chord from the game; returns +1
+ * (next profile), -1 (previous) or 0. The Xbox button takes no part: it goes to the
+ * console at once and for as long as it is held, like a real DualSense's PS button. */
 int mapper_profile_combo(struct gc_guide *g, uint32_t *buttons, long now_ms);
 
 /* Text form of a profile. parse: 0 ok, else the failing line

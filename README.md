@@ -53,7 +53,7 @@ All three work, one at a time or mixed. Whatever you plug in, the console sees a
   - when its user signs out, the pad goes with them and the controller is back to *found*: a press makes the pad again, and the console asks who is using it (or shows the user list on the sign-in screen).
 - **Hot-plug**: plug, unplug or swap controllers at any time; rest mode is handled too. Each controller's pad is removed cleanly when it goes away.
 - **Button mapper** in the console's browser, opened from a **Media** tile: remap every button, sticks and triggers, light or dark page.
-- **Shared profiles** with symbol names (Bolt, Leaf, Drop, …); each controller remembers its own, and **Xbox + RB / LB** switches them in game.
+- **Shared profiles** with symbol names (Bolt, Leaf, Drop, …); each controller remembers its own, and **View + RB / LB** switches them in game.
 - **No companion app, no system patches**: a single ELF of ~220 KB, the page included.
 - **Light on the system**:
   - one thread;
@@ -128,7 +128,7 @@ From a phone or a computer on the same network: `http://<ps5-ip>:8096/`.
 - **Default** is built in and cannot be changed.
 - **Apply to <profile>** saves your changes into the current profile; **Save as new profile** creates one. Nothing to type: it gets the next free symbol — Bolt, Leaf, Drop, Heart, Moon, Sun, Diamond, Flame, Cloud, Crown, Bell, Clover — and that name is what the console notification shows.
 - Click the current profile again to change its symbol or delete it. Controllers that used a deleted profile go back to Default.
-- **Xbox + RB / Xbox + LB** on the controller: next / previous profile, with a notification *"GhostControl · Controller 1 — Profile: Bolt"*. No 8BitDo combo uses the Xbox button, so this cannot change the adapter's mode. A lone Xbox press is still the PS button.
+- **View + RB / View + LB** on the controller: next / previous profile, with a notification *"GhostControl · Controller 1 — Profile: Bolt"*. The Xbox button is not part of any shortcut: it is sent to the console at once and for exactly as long as it is held, like the PS button on a real DualShock.
 - Buttons are stored **by position** (bottom, right, left, top), not by letter, so a profile works the same on an Xbox pad and on a Switch-layout pad.
 
 **Labels.** Behind the adapter (and for a wired Switch Pro, which reports the same USB id) the payload cannot tell which controller you hold. Pick **Xbox** or **Nintendo** labels for that controller; it only changes the letters on the page.
@@ -223,7 +223,7 @@ This project started from GhostControl 1.x (StonedModder). That version was firs
 
 ### Added in 0.4
 
-- The mapper page, shared profiles, Xbox + RB / LB profile switch, Media tile (see [Mapper and profiles](#mapper-and-profiles)).
+- The mapper page, shared profiles, View + RB / LB profile switch, Media tile (see [Mapper and profiles](#mapper-and-profiles)).
 
 ### Added in 0.5
 
@@ -261,7 +261,7 @@ That took the code from ~5000 lines to ~1100 and the ELF from 327 KB to 154 KB (
 3. **Read.** One interrupt-IN transfer stays pending per controller, polled without blocking.
    - Each report becomes a `ScePadData` sent with `scePadVirtualDeviceInsertData`.
    - The last state is repeated every 16 ms, because GIP pads only report changes.
-4. **Map.** Each report is normalised to Xbox buttons by position, then the controller's profile turns it into DualSense input (dead zones, inversion, triggers, the View + Menu combo, the Xbox + LB / RB profile switch).
+4. **Map.** Each report is normalised to Xbox buttons by position, then the controller's profile turns it into DualSense input (dead zones, inversion, triggers, the View + Menu combo, the View + LB / RB profile switch).
 5. **Pad and user.** The virtual pad is created when the Xbox button is pressed (the PS button of a DualSense), so any dialog it raises has a live controller to answer it.
    - Its id is taken from `/dev/klog`.
    - It belongs to nobody: the console asks who is using it. Its owner, and whether it was turned off in the controller menu, are read once a second from the console's bus (`sceMbusGetDeviceInfo_`, libSceMbus).

@@ -100,10 +100,94 @@ static void test_profile_names(void) {
     CHECK_EQ(mapper_profile_index("no-such-name"), -1);
 }
 
+/* The PS button is not ours: it must reach the console at once, for exactly as long
+ * as it is held, with no combo detector eating it. */
+static void test_ps_passes_through(void) {
+    struct gc_profile p;
+    struct gc_input in;
+    struct gc_combo combo;
+    struct gc_guide guide;
+    ScePadData out;
+
+    mapper_defaults(&p);
+    memset(&guide, 0, sizeof guide);
+    memset(&combo, 0, sizeof combo);
+
+    /* A short tap: the very first frame already carries PS. */
+    memset(&in, 0, sizeof in);
+    in.buttons = GI_BIT(GI_XBOX);
+    CHECK_EQ(mapper_profile_combo(&guide, &in.buttons, 1000), 0);
+    CHECK(in.buttons == GI_BIT(GI_XBOX));          /* not swallowed */
+    mapper_apply(&p, &in, &combo, 1000, &out);
+    CHECK(out.buttons & SCE_PAD_BUTTON_PS);
+
+    /* Held for three frames: PS on every one of them. */
+    for (int i = 0; i < 3; i++) {
+        in.buttons = GI_BIT(GI_XBOX);
+        CHECK_EQ(mapper_profile_combo(&guide, &in.buttons, 1010 + i * 10), 0);
+        mapper_apply(&p, &in, &combo, 1010 + i * 10, &out);
+        CHECK(out.buttons & SCE_PAD_BUTTON_PS);
+    }
+    /* Released: PS goes away in the same frame, no replayed tap afterwards. */
+    in.buttons = 0;
+    CHECK_EQ(mapper_profile_combo(&guide, &in.buttons, 1100), 0);
+    mapper_apply(&p, &in, &combo, 1100, &out);
+    CHECK(!(out.buttons & SCE_PAD_BUTTON_PS));
+    mapper_apply(&p, &in, &combo, 1110, &out);     /* and stays away */
+    CHECK(!(out.buttons & SCE_PAD_BUTTON_PS));
+
+    /* Xbox combined with anything is still not a combo: nothing is swallowed. */
+    in.buttons = GI_BIT(GI_XBOX) | GI_BIT(GI_LB);
+    CHECK_EQ(mapper_profile_combo(&guide, &in.buttons, 1200), 0);
+    CHECK(in.buttons == (GI_BIT(GI_XBOX) | GI_BIT(GI_LB)));
+}
+
+/* View + LB/RB changes the profile and does not spoil the other buttons. */
+static void test_profile_combo_is_view(void) {
+    struct gc_guide guide;
+    uint32_t b;
+
+    memset(&guide, 0, sizeof guide);
+    /* View alone is the game's create button: it passes. */
+    b = GI_BIT(GI_VIEW);
+    CHECK_EQ(mapper_profile_combo(&guide, &b, 0), 0);
+    CHECK(b == GI_BIT(GI_VIEW));
+    b = 0;
+    CHECK_EQ(mapper_profile_combo(&guide, &b, 10), 0);
+
+    /* View + RB: next profile, and the chord is hidden from the game. */
+    memset(&guide, 0, sizeof guide);
+    b = GI_BIT(GI_VIEW);
+    mapper_profile_combo(&guide, &b, 0);
+    b = GI_BIT(GI_VIEW) | GI_BIT(GI_RB);
+    CHECK_EQ(mapper_profile_combo(&guide, &b, 10), 1);
+    CHECK_EQ(b, 0);
+    b = GI_BIT(GI_VIEW) | GI_BIT(GI_RB) | GI_BIT(GI_A);   /* A is not ours */
+    mapper_profile_combo(&guide, &b, 20);
+    CHECK_EQ(b, GI_BIT(GI_A));
+    b = 0;
+    CHECK_EQ(mapper_profile_combo(&guide, &b, 30), 0);
+
+    /* View + LB: previous profile. */
+    memset(&guide, 0, sizeof guide);
+    b = GI_BIT(GI_VIEW);
+    mapper_profile_combo(&guide, &b, 0);
+    b = GI_BIT(GI_VIEW) | GI_BIT(GI_LB);
+    CHECK_EQ(mapper_profile_combo(&guide, &b, 10), -1);
+
+    /* LB or RB without View is just the shoulder button. */
+    memset(&guide, 0, sizeof guide);
+    b = GI_BIT(GI_RB);
+    CHECK_EQ(mapper_profile_combo(&guide, &b, 0), 0);
+    CHECK(b == GI_BIT(GI_RB));
+}
+
 int main(void) {
     test_defaults_and_apply();
     test_format_parse_round_trip();
     test_profile_names();
+    test_ps_passes_through();
+    test_profile_combo_is_view();
     if (fails) { printf("test_mapper: %d check(s) failed\n", fails); return 1; }
     printf("test_mapper: all checks passed\n");
     return 0;
