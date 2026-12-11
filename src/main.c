@@ -892,7 +892,14 @@ static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id,
     /* The one packet that starts the stream: 01 03 02 on the interrupt OUT (probed on
      * the console: 749 reports a second with it, zero without). LED-off and the
      * motors frame must never be sent — the dongle goes mute after LED-off. */
-    if (s->out_open) pad_send(s, led, sizeof led);
+    if (s->out_open) {
+        int w = pad_send(s, led, sizeof led);
+        /* The dongle stays mute without this packet, so its outcome is worth a line:
+         * a refused write explains silence better than any guess. */
+        gc_log("%s: xinput: start packet 3 bytes -> %d (errno %d)", s->path, w, errno);
+    } else {
+        gc_log("%s: xinput: no OUT endpoint, the stream will not start", s->path);
+    }
     return 0;
 }
 static int parse_switch(struct slot *s, uint32_t len, long now) {
