@@ -1301,6 +1301,19 @@ static int open_controller(const char *path, struct gc_usb_identity *id) {
             id->iface_index = (unsigned)gp;
         }
     }
+    /* The empty 8BitDo adapter (IDLE) presents a vendor collection and no gamepad. A
+     * real DualShock 4 always describes itself as a gamepad, so a descriptor that was
+     * read and has no gamepad, on a device the guard picked as DS4, is not a DS4: mark
+     * it and stop churning the trial every scan — the churn was the toast storm. X and
+     * Switch are picked by their own id and never reach this. */
+    if (id->kind == GC_KIND_DS4 && hid_iface_get(id->vid, id->pid) < 0
+            && hid_cache_get(id->vid, id->pid, id->iface_index)) {
+        trial_mark(id->vid, id->pid, GC_KIND_DS4);
+        id->skip = "no gamepad collection in its HID descriptor";
+        skip_note(path, id);
+        close(fd);
+        return -1;
+    }
     iface = (int)id->iface_index;
     if (ioctl(fd, USB_IFACE_DRIVER_DETACH, &iface) != 0) {
         /* The scan may have taken the driver off already; there is nothing to detach
