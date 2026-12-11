@@ -931,6 +931,10 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
             struct hid_pad probe;
             int err1 = 0, err2 = 0;
             if ((int)iface == best) { i += len; continue; }
+            /* Take the console's driver off first: while it sits on the interface the
+             * answer is not a descriptor at all (usage page 0x0000, no collection). We
+             * detach this interface before claiming it anyway. */
+            detach_cb(fd, iface, 0);
             hid_cache_probe_detach(fd, id->vid, id->pid, iface, read_desc_cb, 0,
                                    detach_cb, &err1, &err2);
             ce = hid_cache_get(id->vid, id->pid, iface);
@@ -1181,8 +1185,12 @@ static int open_controller(const char *path, struct gc_usb_identity *id) {
     scan_hid_ifaces(path, fd, id);
     iface = (int)id->iface_index;
     if (ioctl(fd, USB_IFACE_DRIVER_DETACH, &iface) != 0) {
-        close(fd);
-        return -1;
+        /* The scan may have taken the driver off already; there is nothing to detach
+         * then, and that is fine — the endpoints are ours either way. */
+        int e = errno;
+        if (e != EINVAL && e != ENODEV && e != ENOENT) {
+            gc_log("%s: detach iface %d -> errno %d, going on", path, iface, e);
+        }
     }
     hid_cache_claim(id->vid, id->pid, id->iface_index);    /* from now on: no reads */
     return fd;
