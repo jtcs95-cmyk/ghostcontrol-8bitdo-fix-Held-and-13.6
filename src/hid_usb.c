@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <unistd.h>
 #include <dev/usb/usb.h>
 #include <dev/usb/usb_ioctl.h>
 #include <dev/usb/usb_endian.h>
@@ -14,9 +15,8 @@
  * control transfer needs a writable fd (our slot fd is O_RDWR) and a descriptor
  * read is what works on a PS5 — the HID-specific ioctl and a request after a
  * detach both answer EPERM there. */
-int hid_read_report_descriptor(int fd, unsigned iface, uint8_t *buf, size_t len) {
+static int once(int fd, unsigned iface, uint8_t *buf, size_t len) {
     struct usb_ctl_request cr;
-    if (!buf || len < 4 || len > 0xffff) return -EINVAL;
     memset(&cr, 0, sizeof cr);
     cr.ucr_data = buf;
     cr.ucr_flags = 0x0004;                 /* USB_SHORT_XFER_OK: descriptors are short */
@@ -28,4 +28,19 @@ int hid_read_report_descriptor(int fd, unsigned iface, uint8_t *buf, size_t len)
     errno = 0;
     if (ioctl(fd, USB_DO_REQUEST, &cr) != 0) return -errno;
     return (int)cr.ucr_actlen;
+}
+
+int hid_read_report_descriptor(int fd, unsigned iface, uint8_t *buf, size_t len,
+                               int *attempts) {
+    int n = -EINVAL;
+    if (!buf || len < 8 || len > 0xffff) return n;
+    for (int i = 0; i < 3; i++) {
+        if (i) usleep(20 * 1000);
+        memset(buf, 0, len);
+        n = once(fd, iface, buf, len);
+        if (attempts) *attempts = i + 1;
+        if (n > 0 && hid_descriptor_ok(buf, n)) return n;
+        if (n < 0 && n != -EBUSY && n != -ETIMEDOUT) break;   /* not a timing problem */
+    }
+    return n;
 }

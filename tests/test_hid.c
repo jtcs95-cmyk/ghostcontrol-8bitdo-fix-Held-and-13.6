@@ -153,7 +153,22 @@ static void test_decode(void) {
     CHECK_EQ(hid_decode(&pad, r, 3, &in), 0);
 }
 
+/* A dongle mid-enumeration answers two zero bytes: not a descriptor, so the read is
+ * retried instead of being believed. */
+static void test_descriptor_ok(void) {
+    uint8_t junk[8] = { 0 };
+    CHECK_EQ(hid_descriptor_ok(junk, 2), 0);          /* 00 00 */
+    CHECK_EQ(hid_descriptor_ok(junk, 8), 0);          /* eight zeros */
+    CHECK_EQ(hid_descriptor_ok(pad_desc, (int)sizeof pad_desc), 1);
+    CHECK_EQ(hid_descriptor_ok(vendor_desc, 4), 0);   /* too short to be useful */
+    junk[0] = 0; junk[1] = 0x05;
+    CHECK_EQ(hid_descriptor_ok(junk, 8), 0);          /* 0x00 is not an item prefix */
+    junk[0] = 0x05; junk[1] = 0x01;
+    CHECK_EQ(hid_descriptor_ok(junk, 8), 1);
+}
+
 int main(void) {
+    test_descriptor_ok();
     test_parse_vendor();
     test_parse_gamepad();
     test_decode();

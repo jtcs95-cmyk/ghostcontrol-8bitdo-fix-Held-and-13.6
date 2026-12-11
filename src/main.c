@@ -825,15 +825,15 @@ static int parse_ds4(struct slot *s, uint32_t len, long now) {
 }
 static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
     uint8_t d[1024];
-    int n;
+    int n, tries = 0;
     (void)now;
     /* The descriptor is the whole point: it says where every axis and button sits,
      * so this pad needs no code of its own. Read it before anything else touches
      * the interface — a control transfer on a writable fd works there, a detached
      * one does not. */
-    n = hid_read_report_descriptor(fd, id->iface_index, d, sizeof d);
-    if (n <= 0) {
-        gc_log("%s: HID %04x:%04x: report descriptor unreadable (%d)", s->path, id->vid, id->pid, n);
+    n = hid_read_report_descriptor(fd, id->iface_index, d, sizeof d, &tries);
+    if (n <= 0 || !hid_descriptor_ok(d, n)) {
+        gc_log("%s: hid: descriptor unavailable (%d after %d attempt(s))", s->path, n, tries);
         trial_mark(id->vid, id->pid, GC_KIND_HID);
         slot_close(s, "no HID descriptor", NULL);
         return -1;
@@ -845,6 +845,7 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
         slot_close(s, "not a gamepad", NULL);
         return -1;
     }
+    gc_log("%s: hid: descriptor %d bytes after %d attempt(s)", s->path, n, tries);
     {
         unsigned axes = 0, buttons = 0, hat = 0;
         for (unsigned i = 0; i < s->hid.n; i++) {

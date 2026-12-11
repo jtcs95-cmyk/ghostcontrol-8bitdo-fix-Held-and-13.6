@@ -41,6 +41,13 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, struct hid_pad *pad);
 int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
                struct gc_input *out);
 
+/* A descriptor we can work with: at least a handful of bytes and not a zero answer.
+ * A dongle mid-enumeration answers 2 bytes of 00 00, which is not a descriptor. */
+int hid_descriptor_ok(const uint8_t *d, int n);
+
 /* Read the report descriptor of a HID interface: GET_DESCRIPTOR on EP0, before any
- * detach (that is the order that works on a PS5). >0: bytes, <0: -errno. */
-int hid_read_report_descriptor(int fd, unsigned iface, uint8_t *buf, size_t len);
+ * detach (that is the order that works on a PS5). Up to three attempts 20 ms apart,
+ * because the same device answers 166 bytes once and 2 bytes of zeros the next time.
+ * >0: bytes, <0: -errno; *attempts says how many tries it took. */
+int hid_read_report_descriptor(int fd, unsigned iface, uint8_t *buf, size_t len,
+                               int *attempts);

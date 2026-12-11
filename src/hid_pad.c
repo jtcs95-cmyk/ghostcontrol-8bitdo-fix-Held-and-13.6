@@ -12,6 +12,14 @@
 #include <stdio.h>
 #include <string.h>
 
+int hid_descriptor_ok(const uint8_t *d, int n) {
+    int nonzero = 0;
+    if (!d || n < 8) return 0;
+    if (d[0] == 0) return 0;                    /* an item prefix is never 0x00 */
+    for (int i = 0; i < 8 && i < n; i++) if (d[i]) nonzero = 1;
+    return nonzero;
+}
+
 /* ── descriptor parsing ─────────────────────────────────────────────────── */
 
 struct id_bits { uint8_t id; uint32_t bits; };
