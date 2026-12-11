@@ -25,14 +25,14 @@ trap 'rm -rf "$tmp"' EXIT
 git -C "$root" archive HEAD | tar -x -C "$tmp"
 
 python3 - "$tmp/src/main.c" "$banner" <<'PY'
-import sys
+import re, sys
 path, banner = sys.argv[1], sys.argv[2]
 s = open(path, encoding='utf-8').read()
-old = '#define VERSION   "ghostcontrol-8bitdo v0.6"'
 new = '#define VERSION   "ghostcontrol-8bitdo v0.7-%s"' % banner
-if old not in s:
+s2, n = re.subn(r'^#define VERSION .*$', new, s, count=1, flags=re.M)
+if n != 1:
     sys.exit('error: VERSION line not found in src/main.c — update scripts/build.sh')
-open(path, 'w', encoding='utf-8').write(s.replace(old, new))
+open(path, 'w', encoding='utf-8').write(s2)
 PY
 
 docker run --rm -u "$(id -u):$(id -g)" -v "$tmp:/src" -w /src \
