@@ -41,6 +41,7 @@
 #include "switch_pad.h"
 #include "ds4_pad.h"
 #include "hid_pad.h"
+#include "hid_cache.h"
 #include "pad_rules.h"
 #include "xinput_pad.h"
 #include "gip_pad.h"
@@ -842,76 +843,91 @@ static int parse_ds4(struct slot *s, uint32_t len, long now) {
 /* Read and parse the descriptor of every HID interface this device has. The first one
  * that is a gamepad wins — the GameSir G7 SE has two, and the pad is not always the one
  * the scan met first. Read-only: descriptors only. -1 when none of them is a gamepad. */
-static int probe_hid_ifaces(struct slot *s, int fd, const struct gc_usb_identity *id,
-                            struct hid_pad *out) {
+static int read_desc_cb(int fd, unsigned iface, uint8_t *buf, size_t len, void *ctx) {
+    int tries = 0;
+    (void)ctx;
+    return hid_read_report_descriptor(fd, iface, buf, len, &tries);
+}
+
+/* Read the report descriptor of every HID interface now, while the node is fresh, and
+ * remember which interface describes a gamepad. This is the only moment the request
+ * works: after a claim the same device answers two zero bytes or EIO — the D-input
+ * adapter returned 145 bytes during the scan and nothing at all once claimed.
+ * Called from the inspect, before any detach. */
+static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identity *id) {
     uint8_t cfg[1024];
     struct usb_gen_descriptor full;
     int best = -1;
     memset(cfg, 0, sizeof cfg);
     memset(&full, 0, sizeof full);
     full.ugd_data = cfg; full.ugd_maxlen = sizeof cfg; full.ugd_config_index = 0;
-    if (ioctl(fd, USB_GET_FULL_DESC, &full) != 0) return -1;
+    if (ioctl(fd, USB_GET_FULL_DESC, &full) != 0) return;
     unsigned n = full.ugd_actlen > sizeof cfg ? sizeof cfg : full.ugd_actlen;
     for (unsigned i = 0; i + 8 < n;) {
         unsigned len = cfg[i];
         if (len < 2) break;
-        if (cfg[i + 1] == 4 && len >= 9 && cfg[i + 5] == 0x03 &&
-            (int)cfg[i + 2] != (int)id->iface_index && (int)cfg[i + 2] != best) {
+        if (cfg[i + 1] == 4 && len >= 9 && cfg[i + 5] == 0x03) {
             unsigned iface = cfg[i + 2];
-            uint8_t d[1024];
-            int dlen, tries = 0;
-            dlen = hid_read_report_descriptor(fd, iface, d, sizeof d, &tries);
-            if (dlen <= 0 || !hid_descriptor_ok(d, dlen)) {
-                gc_log("%s: hid: iface %u rejected (descriptor %d after %d attempt(s))",
-                       s->path, iface, dlen, tries);
-            } else if (!hid_parse_descriptor(d, (size_t)dlen, id->vid, id->pid, out)) {
-                gc_log("%s: hid: iface %u rejected (%s)", s->path, iface,
-                       out->why[0] ? out->why : "not a gamepad");
+            const struct hid_cache_entry *ce;
+            struct hid_pad probe;
+            if ((int)iface == best) { i += len; continue; }
+            hid_cache_probe(fd, id->vid, id->pid, iface, read_desc_cb, 0);
+            ce = hid_cache_get(id->vid, id->pid, iface);
+            if (!ce) {
+                gc_log("%s: hid: iface %u: descriptor unavailable", path, iface);
+            } else if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &probe)) {
+                gc_log("%s: hid: iface %u rejected (%s)", path, iface,
+                       probe.why[0] ? probe.why : "not a gamepad");
             } else {
-                gc_log("%s: hid: iface %u is the gamepad", s->path, iface);
-                best = (int)iface;
+                gc_log("%s: hid: descriptor cached %d bytes (iface %u, %s)", path,
+                       ce->len, iface, probe.collections[0] ? probe.collections : "gamepad");
+                if (best < 0) best = (int)iface;
             }
         }
         i += len;
     }
-    return best;
+    if (best >= 0) {
+        /* Remember it: the next scan opens the device on this interface directly
+         * instead of meeting the wrong one first (the G7 SE has two). */
+        if (hid_iface_get(id->vid, id->pid) != best) {
+            hid_iface_set(id->vid, id->pid, best);
+            gc_log("%s: hid: iface %d is the gamepad, will open it there", path, best);
+        }
+    }
 }
 
 static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
-    uint8_t d[1024];
-    int n, tries = 0;
-    (void)now;
-    /* The descriptor is the whole point: it says where every axis and button sits,
-     * so this pad needs no code of its own. Read it before anything else touches
-     * the interface — a control transfer on a writable fd works there, a detached
-     * one does not. */
-    n = hid_read_report_descriptor(fd, id->iface_index, d, sizeof d, &tries);
-    if (n <= 0 || !hid_descriptor_ok(d, n)) {
-        /* A read that failed says nothing about the pad: the same dongle answers 166
-         * bytes once and two zero bytes the next time. Hand the slot back and let the
-         * next scan try again — the scan already runs every two seconds. */
-        gc_log("%s: hid: descriptor unavailable (%d after %d attempt(s))", s->path, n, tries);
+    const struct hid_cache_entry *ce;
+    (void)fd; (void)now;
+    /* The descriptor was read during the inspect, when the node was still untouched.
+     * Take the copy: asking the device now would return two zero bytes or EIO. */
+    ce = hid_cache_get(id->vid, id->pid, id->iface_index);
+    if (!ce) {
+        /* No descriptor from the fresh stage. That says nothing about the pad, so the
+         * device is not remembered — the next scan reads it again while it is fresh. */
+        gc_log("%s: hid: no descriptor for iface %u (read failed while it was fresh)",
+               s->path, id->iface_index);
         if (pad_hid_may_blacklist(PAD_HID_READ_FAILED)) trial_mark(id->vid, id->pid, GC_KIND_HID);
         slot_close(s, "no HID descriptor", NULL);
         return -1;
     }
-    if (!hid_parse_descriptor(d, (size_t)n, id->vid, id->pid, &s->hid)) {
+    gc_log("%s: hid: using cached descriptor %d bytes (iface %u)", s->path, ce->len,
+           id->iface_index);
+    if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &s->hid)) {
         gc_log("%s: hid: iface %u rejected (%s)", s->path, id->iface_index,
                s->hid.why[0] ? s->hid.why : "not a gamepad");
-        /* Another interface of the same device may be the pad: look, remember it, and
-         * let the next scan open the device on THAT interface. */
-        int other = probe_hid_ifaces(s, fd, id, &s->hid);
+        /* Another interface of the same device may be the pad; the scan already knows
+         * which one, so just hand the slot back and let it reopen there. */
+        int other = hid_iface_get(id->vid, id->pid);
         if (other >= 0 && other != (int)id->iface_index) {
-            hid_iface_set(id->vid, id->pid, other);
             slot_close(s, "gamepad on another interface", NULL);
             return -1;
         }
-        if (pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD) && other < 0)
+        if (pad_hid_may_blacklist(PAD_HID_NO_GAMEPAD))
             trial_mark(id->vid, id->pid, GC_KIND_HID);
         slot_close(s, "not a gamepad", NULL);
         return -1;
     }
-    gc_log("%s: hid: descriptor %d bytes after %d attempt(s)", s->path, n, tries);
     /* One compact block: with these four lines a single run says what the pad is and
      * how it was mapped, so nobody has to be asked for another log. */
     gc_log("%s: hid: collections: %s", s->path,
@@ -1041,11 +1057,15 @@ static int open_controller(const char *path, struct gc_usb_identity *id) {
         close(fd);
         return -1;
     }
+    /* Still untouched: this is the only window in which a HID node answers
+     * GET_DESCRIPTOR. Read every interface's descriptor here, once per enumeration. */
+    scan_hid_ifaces(path, fd, id);
     iface = (int)id->iface_index;
     if (ioctl(fd, USB_IFACE_DRIVER_DETACH, &iface) != 0) {
         close(fd);
         return -1;
     }
+    hid_cache_claim(id->vid, id->pid, id->iface_index);    /* from now on: no reads */
     return fd;
 }
 
