@@ -908,6 +908,23 @@ static int detach_cb(int fd, unsigned iface, void *ctx) {
     return ioctl(fd, USB_IFACE_DRIVER_DETACH, &i);
 }
 
+/* One copy of the descriptor on disk, for the test fixtures: the bytes a real device
+ * gave, so a parser change can be checked against hardware without the hardware.
+ * Never overwritten — the first answer wins. */
+static void dump_descriptor(const char *path, const struct gc_usb_identity *id,
+                            unsigned iface, const uint8_t *d, int len) {
+    char file[96];
+    if (!d || len <= 0) return;
+    snprintf(file, sizeof file, "/data/ghostpad/descs/%04x-%04x-iface%u.bin",
+             id->vid, id->pid, iface);
+    if (access(file, F_OK) == 0) return;
+    int fd = open(file, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) return;                       /* no such directory, or a race: not fatal */
+    if (write(fd, d, (size_t)len) != len) { close(fd); return; }
+    close(fd);
+    gc_log("%s: hid: descriptor dumped to %s (%d bytes)", path, file, len);
+}
+
 /* Read the report descriptor of every HID interface now, while the node is fresh, and
  * remember which interface describes a gamepad. This is the only moment the request
  * works: after a claim the same device answers two zero bytes or EIO — the D-input
@@ -931,10 +948,10 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
             struct hid_pad probe;
             int err1 = 0, err2 = 0;
             if ((int)iface == best) { i += len; continue; }
-            /* Take the console's driver off first: while it sits on the interface the
-             * answer is not a descriptor at all (usage page 0x0000, no collection). We
-             * detach this interface before claiming it anyway. */
-            detach_cb(fd, iface, 0);
+            /* Read first: with the interface still attached the node answers with its
+             * report descriptor (145 bytes on the 8BitDo). Detaching before the read
+             * made it answer something else entirely — usage page 0x0000, no
+             * collection — which is how the cache ended up holding a non-descriptor. */
             hid_cache_probe_detach(fd, id->vid, id->pid, iface, read_desc_cb, 0,
                                    detach_cb, &err1, &err2);
             ce = hid_cache_get(id->vid, id->pid, iface);
@@ -947,6 +964,9 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
                 else
                     gc_log("%s: hid: iface %u: descriptor unavailable (short answer)", path, iface);
             } else if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &probe)) {
+                gc_log("%s: hid: parse from %02x %02x %02x %02x %02x %02x %02x %02x (%d bytes)",
+                       path, ce->d[0], ce->d[1], ce->d[2], ce->d[3], ce->d[4], ce->d[5],
+                       ce->d[6], ce->d[7], ce->len);
                 gc_log("%s: hid: iface %u rejected (%s)", path, iface,
                        probe.why[0] ? probe.why : "not a gamepad");
             } else if (hid_desc_needs_reread(1, hid_has_dx(&probe))) {
@@ -958,6 +978,7 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
             } else {
                 gc_log("%s: hid: descriptor cached %d bytes (iface %u, %s)", path,
                        ce->len, iface, probe.collections[0] ? probe.collections : "gamepad");
+                dump_descriptor(path, id, iface, ce->d, ce->len);
                 if (best < 0) best = (int)iface;
             }
         }
@@ -993,6 +1014,9 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
     gc_log("%s: hid: using cached descriptor %d bytes (iface %u)", s->path, ce->len,
            id->iface_index);
     if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &s->hid)) {
+        gc_log("%s: hid: parse from %02x %02x %02x %02x %02x %02x %02x %02x (%d bytes)",
+               s->path, ce->d[0], ce->d[1], ce->d[2], ce->d[3], ce->d[4], ce->d[5],
+               ce->d[6], ce->d[7], ce->len);
         gc_log("%s: hid: iface %u rejected (%s)", s->path, id->iface_index,
                s->hid.why[0] ? s->hid.why : "not a gamepad");
         /* "No top-level collection" means the bytes were not a descriptor at all — the

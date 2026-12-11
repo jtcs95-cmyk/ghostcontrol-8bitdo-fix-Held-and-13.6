@@ -504,11 +504,50 @@ static void test_pick_interface(void) {
     CHECK_EQ(hid_pick_interface(cand, 1), -1);
 }
 
+/* What the cache hands back is what the parser gets: 145 good bytes must still parse as a
+ * gamepad after a round trip through the cache. The 18:24 bug was the opposite — the cache
+ * said 145 bytes and the parser saw zeros — so the content is checked, not just the length. */
+static void test_cache_roundtrip(void) {
+    static uint8_t big[145];
+    struct detach_fake f = { 0, 0, 0, 0, 0, 0 };
+    struct hid_pad pad;
+    const struct hid_cache_entry *ce;
+    size_t n = sizeof dinput_desc;
+
+    memset(big, 0, sizeof big);
+    memcpy(big, dinput_desc, n);             /* the gamepad part; the rest stays zero */
+
+    hid_cache_reset();
+    hid_cache_put(0x2dc8, 0x3105, 0, big, (int)sizeof big);
+    ce = hid_cache_get(0x2dc8, 0x3105, 0);
+    CHECK(ce != 0);
+    CHECK_EQ(ce->len, 145);
+    /* the bytes are really there — a cache that reports 145 but hands back zeros is
+     * exactly what the console log showed */
+    CHECK_EQ(ce->d[0], 0x05);
+    CHECK_EQ(ce->d[1], 0x01);
+    CHECK_EQ(memcmp(ce->d, dinput_desc, n), 0);
+    CHECK_EQ(hid_parse_descriptor(ce->d, (size_t)ce->len, 0x2dc8, 0x3105, &pad), 1);
+    CHECK_STR_HAS(pad.collections, "gamepad(0x05)");
+    CHECK_EQ(pad.map[1], GI_A);
+    CHECK(hid_has_dx(&pad));
+
+    /* another interface of the same device: probing it must not wipe interface 0 */
+    f.desc = pad_desc; f.desc_len = (int)sizeof pad_desc;
+    CHECK(hid_cache_probe(9, 0x2dc8, 0x3105, 1, df_read, &f) > 0);
+    ce = hid_cache_get(0x2dc8, 0x3105, 0);
+    CHECK(ce != 0);
+    CHECK_EQ(ce->len, 145);
+    CHECK_EQ(memcmp(ce->d, dinput_desc, n), 0);
+    CHECK_EQ(hid_parse_descriptor(ce->d, (size_t)ce->len, 0x2dc8, 0x3105, &pad), 1);
+}
+
 int main(void) {
     test_dinput_live_descriptor();
     test_report_id_offset();
     test_repeated_report();
     test_detach_retry();
+    test_cache_roundtrip();
     test_hat_directions();
     test_map_table();
     test_pick_interface();
