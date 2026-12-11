@@ -106,7 +106,7 @@ static int try_kind(int fd, const struct usb_device_descriptor *dev,
     return 1;
 }
 
-unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id) {
+unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip) {
     struct usb_device_descriptor dev = {0};
     struct usb_config_descriptor active = {0};
     if (ioctl(fd, USB_GET_DEVICE_DESC, &dev) != 0 || dev.bLength != 18 ||
@@ -149,12 +149,13 @@ unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id) {
      * its HID interface alone — every dongle in DS4 mode looks like one, and the
      * vendor is no help (GameSir, Brook, Nacon, Mayflash all differ). XInput last,
      * because more than one pad claims that interface. */
-    unsigned kinds[3] = { by_id, GC_KIND_DS4, GC_KIND_XINPUT };
+    unsigned kinds[4] = { by_id, GC_KIND_DS4, GC_KIND_XINPUT, GC_KIND_HID };
     int refused = 0;
-    for (unsigned i = 0; i < 3; i++) {
+    for (unsigned i = 0; i < 4; i++) {
         struct gc_usb_identity sel = {0};
         int r;
         if (!kinds[i]) continue;
+        if (skip & (1u << kinds[i])) continue;
         if (i && kinds[i] == kinds[i - 1]) continue;
         r = try_kind(fd, &dev, &active, kinds[i], &sel);
         if (r < 0) refused = 1;
@@ -168,4 +169,8 @@ unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id) {
     if (refused) id->skip = "storage or broken descriptors";
     else id->skip = "no pad interface (ff/47/d0, ff/5d/01, HID 03/00/00)";
     return GC_KIND_NONE;
+}
+
+unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id) {
+    return gc_usb_inspect_mask(fd, id, 0);
 }

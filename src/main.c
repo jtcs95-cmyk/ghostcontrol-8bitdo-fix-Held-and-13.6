@@ -40,6 +40,7 @@
 #include "usb_guard.h"
 #include "switch_pad.h"
 #include "ds4_pad.h"
+#include "hid_pad.h"
 #include "xinput_pad.h"
 #include "gip_pad.h"
 #include "usb_io.h"
@@ -77,17 +78,23 @@ static long g_fast_until;             /* after a controller goes: look again qui
 static int g_take_sony;
 /* Devices taken on trial and found not to be what their interface claimed: not
  * opened again in this run, so there is no reopen loop. */
-static struct { uint16_t vid, pid; } g_trial_bad[8];
+static struct { uint16_t vid, pid; unsigned kinds; } g_trial_bad[8];
 static int g_trial_bad_n;
-static int trial_seen(uint16_t vid, uint16_t pid) {
+static unsigned trial_mask(uint16_t vid, uint16_t pid) {
     for (int i = 0; i < g_trial_bad_n; i++)
-        if (g_trial_bad[i].vid == vid && g_trial_bad[i].pid == pid) return 1;
+        if (g_trial_bad[i].vid == vid && g_trial_bad[i].pid == pid) return g_trial_bad[i].kinds;
     return 0;
 }
-static void trial_mark(uint16_t vid, uint16_t pid) {
+static void trial_mark(uint16_t vid, uint16_t pid, unsigned kind) {
+    for (int i = 0; i < g_trial_bad_n; i++)
+        if (g_trial_bad[i].vid == vid && g_trial_bad[i].pid == pid) {
+            g_trial_bad[i].kinds |= 1u << kind;
+            return;
+        }
     if (g_trial_bad_n < 8) {
         g_trial_bad[g_trial_bad_n].vid = vid;
         g_trial_bad[g_trial_bad_n].pid = pid;
+        g_trial_bad[g_trial_bad_n].kinds = 1u << kind;
         g_trial_bad_n++;
     }
 }
@@ -210,6 +217,7 @@ struct slot {
     uint8_t buf[64];
     int hs; uint8_t seq;             /* Switch handshake */
     struct gip_state gip;
+    struct hid_pad hid;              /* the table a self-describing pad gave us */
     struct gc_input in;              /* latest controller state */
     int have_state;
     int pad;                         /* virtual pad handle, -1 = none */
@@ -437,7 +445,8 @@ static void pad_delete(struct slot *s, const char *toast) {
     }
     gc_log("%s: pad deleted (0x%08x)", s->path, (unsigned)r);
     s->pad = -1;
-    if (toast && !g_stop && !g_sleeping) notify((int)(s - g_slots) + 1, "%s", toast);
+    if (toast && !g_stop && !g_sleeping)
+        notify((int)(s - g_slots) + 1, "%s", toast);
 }
 
 /* ── Per-controller mapping ───────────────────────────────────────────────
@@ -816,6 +825,36 @@ static int parse_ds4(struct slot *s, uint32_t len, long now) {
     (void)now;
     return ds4_handle_packet(s->buf, len, &s->in) > 0;
 }
+static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
+    uint8_t d[1024];
+    int n;
+    (void)now;
+    /* The descriptor is the whole point: it says where every axis and button sits,
+     * so this pad needs no code of its own. Read it before anything else touches
+     * the interface — a control transfer on a writable fd works there, a detached
+     * one does not. */
+    n = hid_read_report_descriptor(fd, id->iface_index, d, sizeof d);
+    if (n <= 0) {
+        gc_log("%s: HID %04x:%04x: report descriptor unreadable (%d)", s->path, id->vid, id->pid, n);
+        trial_mark(id->vid, id->pid, GC_KIND_HID);
+        slot_close(s, "no HID descriptor", NULL);
+        return -1;
+    }
+    if (!hid_parse_descriptor(d, (size_t)n, &s->hid)) {
+        gc_log("%s: HID %04x:%04x: %s", s->path, id->vid, id->pid,
+               s->hid.why[0] ? s->hid.why : "not a gamepad");
+        trial_mark(id->vid, id->pid, GC_KIND_HID);
+        slot_close(s, "not a gamepad", NULL);
+        return -1;
+    }
+    gc_log("%s: HID %04x:%04x: %u fields, report id %u", s->path, id->vid, id->pid,
+           s->hid.n, s->hid.report_id);
+    return 0;
+}
+static int parse_hid(struct slot *s, uint32_t len, long now) {
+    (void)now;
+    return hid_decode(&s->hid, s->buf, len, &s->in) > 0;
+}
 static int parse_xinput(struct slot *s, uint32_t len, long now) {
     (void)now;
     return xinput_handle_packet(s->buf, len, &s->in) > 0;
@@ -829,10 +868,15 @@ static const struct pad_ops g_ops[] = {
     /* Guide may be missing on some XInput pads, so Start makes the pad too. Nothing else
      * does: A, B or a stick after a log-out must not bring it back. */
     { "XInput controller",    open_xinput,  parse_xinput,   GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, 0, IDLE_RELEASE_MS }, /* GC_KIND_XINPUT */
+    /* Any other pad that describes itself: any button makes the pad, because we do
+     * not know the layout well enough to insist on Guide. */
+    { "HID controller",       open_hid,     parse_hid,      0xffffffffu, 1, 0, 0, 0 },   /* GC_KIND_HID */
 };
 static const struct pad_ops *ops_of(unsigned kind) {
     return kind < sizeof g_ops / sizeof g_ops[0] ? &g_ops[kind] : &g_ops[0];
 }
+
+
 
 /* Said once, in two places (the scan and the start-up sweep): keep it in one string. */
 #define DS4_MAC_HINT "8BitDo in DS4 (Mac) mode — put it in Switch mode (View + LB) for full support"
@@ -883,8 +927,12 @@ static int open_controller(const char *path, struct gc_usb_identity *id) {
         close(fd);
         return -1;
     }
-    if ((id->kind == GC_KIND_DS4 || id->kind == GC_KIND_XINPUT) &&
-        trial_seen(id->vid, id->pid)) { close(fd); return -1; }
+    /* A device refused on trial is tried as the next kind instead of being dropped:
+     * a pad refused as a DualShock 4 may still describe itself as a HID gamepad. */
+    if (trial_mask(id->vid, id->pid) & (1u << id->kind)) {
+        unsigned again = gc_usb_inspect_mask(fd, id, trial_mask(id->vid, id->pid));
+        if (!again) { close(fd); return -1; }
+    }
     /* The console keeps the data endpoints of Sony's own pads (AnyPad leaves them
      * alone for the same reason, usb_pad.c:651); taking one only wins until the
      * system claims it back. Third-party DS4 clones are ours. */
@@ -1176,7 +1224,7 @@ static int slot_poll(struct slot *s, long now) {
                               ? (s->ds4_seen ? "not a DS4 (format)" : "not a DS4 (no report in 1 s)")
                               : "not an XInput pad (no report in 1 s)";
         s->trial_until = 0;
-        trial_mark(s->id.vid, s->id.pid);
+        trial_mark(s->id.vid, s->id.pid, s->id.kind);
         gc_log("%s: %s", s->path, why);
         slot_close(s, "no report in 1 s", NULL);
         return 0;

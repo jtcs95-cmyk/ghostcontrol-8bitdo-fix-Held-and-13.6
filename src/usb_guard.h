@@ -20,13 +20,18 @@
  *   GC_KIND_XINPUT  the "Xbox 360 controller": vendor interface ff/5d/01 with a
  *                   short interrupt IN. No vendor is checked, because any vendor
  *                   ships one (045e:028e, fight sticks, the 8BitDo adapter in
- *                   X-input mode 2dc8:3106).
+ *                   X-input mode 2dc8:3106);
+ *   GC_KIND_HID     any other pad that describes itself: HID 03/00/00 with an
+ *                   interrupt IN, taken last, after the four above. Its report
+ *                   descriptor decides whether it is a gamepad at all (the Xbox Nano
+ *                   045e:0b4e is one: device class 0xef, pad on a HID interface).
  *
  * Fail-closed twice: the device's own class must be 0x00, 0x03 or 0xff — a
  * headset, a dock, a speaker, a printer or a camera is refused before its
  * configuration is even read — and then the interface must carry one of the
  * signatures above. Nothing here detaches, resets, claims or writes. */
-enum { GC_KIND_NONE = 0, GC_KIND_SWITCH = 1, GC_KIND_GIP = 2, GC_KIND_DS4 = 3, GC_KIND_XINPUT = 4 };
+enum { GC_KIND_NONE = 0, GC_KIND_SWITCH = 1, GC_KIND_GIP = 2, GC_KIND_DS4 = 3, GC_KIND_XINPUT = 4,
+       GC_KIND_HID = 5 };
 struct gc_usb_identity {
     unsigned kind, iface_index, in_ep, out_ep;
     uint16_t vid, pid;
@@ -54,7 +59,7 @@ static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
     unsigned seen[256] = {0}, count = 0, index = 0, last_alt = 0;
     unsigned declared = 0, actual = 0, in = 0, out = 0;
     int have_iface = 0, match = 0, found = 0;
-    int needs_out = want != GC_KIND_DS4 && want != GC_KIND_XINPUT;
+    int needs_out = want != GC_KIND_DS4 && want != GC_KIND_XINPUT && want != GC_KIND_HID;
     if (!p || !result || n < 9 || p[0] != 9 || p[1] != 2 ||
         ((unsigned)p[2] | ((unsigned)p[3] << 8)) != n || !p[4] || !p[5])
         return GC_USB_INVALID;
@@ -78,6 +83,7 @@ static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
             match = d[3] == 0 &&
                     ((want == GC_KIND_SWITCH && d[5] == 3 && d[6] == 0 && d[7] == 0) ||
                      (want == GC_KIND_DS4 && d[5] == 3 && d[6] == 0 && d[7] == 0) ||
+                     (want == GC_KIND_HID && d[5] == 3 && d[6] == 0 && d[7] == 0) ||
                      (want == GC_KIND_GIP && d[5] == 0xff && d[6] == 0x47 && d[7] == 0xd0) ||
                      (want == GC_KIND_XINPUT && d[5] == 0xff && d[6] == 0x5d && d[7] == 0x01));
         } else if (d[1] == 5) {                        /* endpoint */
@@ -93,8 +99,8 @@ static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
                  * init packet goes, so it is recorded but never required. */
                 if ((d[2] & 0x80) && !in) in = d[2];
                 if (!(d[2] & 0x80) && !out) out = d[2];
-            } else if (match && (want == GC_KIND_GIP || want == GC_KIND_DS4) &&
-                       type == 3 && packet && packet <= 64) {
+            } else if (match && (want == GC_KIND_GIP || want == GC_KIND_DS4 ||
+                                 want == GC_KIND_HID) && type == 3 && packet && packet <= 64) {
                 if ((d[2] & 0x80) && !in) in = d[2];
                 if (!(d[2] & 0x80) && !out) out = d[2];
             }
@@ -112,3 +118,7 @@ static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
  * id->vid / id->pid are set for any device whose descriptor could be read, and
  * id->skip says why a device was left alone. */
 unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id);
+
+/* The same, ignoring the kinds whose bit is set in `skip` (1u << GC_KIND_*). A device
+ * refused on trial as a DualShock 4 gets another look as a self-describing HID pad. */
+unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip);
