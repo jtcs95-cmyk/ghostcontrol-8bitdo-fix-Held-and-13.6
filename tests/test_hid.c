@@ -88,6 +88,28 @@ static const uint8_t nano_desc[] = {
     0xc0,
 };
 
+/* The 8BitDo D-input pad as it answered on the console (145 bytes there; this is the
+ * same shape): buttons 1..11, hat, X/Y/Z/Rz as ONE field with Report Count 4, and both
+ * triggers on one 05 02 page. Three things went wrong on the live run and each one has
+ * a check here:
+ *  - A (usage 1) disappeared because GI_A is 0 and 0 meant "no button";
+ *  - the log named only X and RT, because the axis text stopped at the first usage of a
+ *    multi-value field;
+ *  - usage 1 was reported as "unhandled page=0x0009", which hid the first bug. */
+static const uint8_t dinput_desc[] = {
+    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01,
+    0x85, 0x01,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x0b,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0b, 0x81, 0x02,
+    0x75, 0x05, 0x95, 0x01, 0x81, 0x03,
+    0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x08, 0x95, 0x01, 0x81, 0x42,
+    0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35,
+    0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02,
+    0x05, 0x02, 0x09, 0xc5, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+    0x09, 0xc4, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+    0xc0,
+};
+
 static void neutral_report(uint8_t *r, unsigned buttons, unsigned hat,
                            unsigned brake, unsigned accel) {
     memset(r, 0, 24);
@@ -143,7 +165,7 @@ static void test_nano(void) {
     /* (a) button numbering: X is usage 4, not 3; Guide is 13; the sticks are 14/15 */
     CHECK_EQ(pad.map[1], GI_A);
     CHECK_EQ(pad.map[2], GI_B);
-    CHECK_EQ(pad.map[3], 0);                     /* usage 3 does not exist */
+    CHECK_EQ(pad.map[3], HID_MAP_NONE);          /* usage 3 does not exist */
     CHECK_EQ(pad.map[4], GI_X);
     CHECK_EQ(pad.map[5], GI_Y);
     CHECK_EQ(pad.map[7], GI_LB);
@@ -243,6 +265,58 @@ static void test_decode_generic(void) {
     CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 0);   /* wrong report id */
 }
 
+static void test_dinput_live_descriptor(void) {
+    struct hid_pad pad;
+    struct gc_input in;
+    char text[256];
+    uint8_t r[16];
+
+    CHECK_EQ(hid_parse_descriptor(dinput_desc, sizeof dinput_desc, 0x2dc8, 0x3105, &pad), 1);
+    CHECK_EQ(pad.n, 5);                          /* buttons, hat, four axes, two triggers */
+
+    /* (1) A is button usage 1 and must be there, in the map and in the log line. */
+    CHECK_EQ(pad.map[1], GI_A);
+    CHECK_EQ(pad.map[2], GI_B);
+    CHECK_EQ(pad.map[11], GI_XBOX);
+    hid_map_text(&pad, text, sizeof text);
+    CHECK_STR_HAS(text, "A=b1");
+    CHECK_STR_HAS(text, "Guide=b11");
+
+    /* (3) nothing about this descriptor is "unhandled": page 0x09 is a button page. */
+    CHECK_EQ(pad.un_seen, 0);
+
+    /* (2) all four axes and both triggers, not just the first of each field. */
+    hid_axes_text(&pad, text, sizeof text);
+    CHECK_STR_HAS(text, "X=0..255");
+    CHECK_STR_HAS(text, "Y=0..255");
+    CHECK_STR_HAS(text, "Z=0..255");
+    CHECK_STR_HAS(text, "Rz=0..255");
+    CHECK_STR_HAS(text, "LT=0..255");
+    CHECK_STR_HAS(text, "RT=0..255");
+    CHECK_STR_HAS(text, "hat=0..7");
+
+    /* And the decode agrees: A on usage 1, the fourth axis on Rz, both triggers. */
+    memset(r, 0, sizeof r);
+    r[0] = 0x01;
+    r[1] = 0x01;                                 /* usage 1 */
+    r[3] = 0x08;                                 /* hat released */
+    CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
+    CHECK_EQ(in.buttons, GI_BIT(GI_A));
+
+    memset(r, 0, sizeof r);
+    r[0] = 0x01;
+    r[3] = 0x08;
+    r[4] = 0;    r[5] = 100;   r[6] = 200;   r[7] = 255;
+    r[8] = 64;   r[9] = 128;                     /* brake, throttle */
+    CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
+    CHECK_EQ(in.lx, 0);
+    CHECK_EQ(in.ly, 100);
+    CHECK_EQ(in.rx, 200);
+    CHECK_EQ(in.ry, 255);
+    CHECK_EQ(in.lt, 64);
+    CHECK_EQ(in.rt, 128);
+}
+
 /* The table is data: a pad that follows the usual order has no row, the Nano has one,
  * and adding the next pad is one row plus one check here. */
 static void test_map_table(void) {
@@ -280,6 +354,7 @@ static void test_pick_interface(void) {
 }
 
 int main(void) {
+    test_dinput_live_descriptor();
     test_map_table();
     test_pick_interface();
     test_parse_vendor();

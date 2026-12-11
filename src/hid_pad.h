@@ -17,14 +17,26 @@ struct hid_field {
     uint8_t size;
     uint8_t count;
     uint16_t usage_page;
-    uint16_t usage;            /* the first usage; the k-th value is usage + k */
+    uint16_t usage;            /* the first usage, kept for the log */
+    /* The usages declared for this field, in order. Not always consecutive: the 8BitDo
+     * D-input pad declares X, Y, Z, Rz as 09 30 09 31 09 32 09 35 with Report Count 4,
+     * so the fourth value is Rz, not X+3. */
+    uint16_t usage_list[8];
+    uint8_t n_usage;
     int32_t logical_min, logical_max;
     uint8_t is_input;
     uint8_t is_relative;
 };
 
 #define HID_FIELDS_MAX 96
-#define HID_USAGE_MAP  256        /* Button usage -> enum gc_in, 0 = not a button */
+#define HID_USAGE_MAP  256        /* Button usage -> enum gc_in, HID_MAP_NONE = not a button */
+/* GI_A is 0, so 0 cannot mean "no button": a pad whose first button is A would lose it
+ * (that is exactly what the 8BitDo D-input descriptor did on the console). */
+#define HID_MAP_NONE   0xff
+
+static inline int hid_map_gi(const uint8_t *map, uint32_t usage) {
+    return usage < HID_USAGE_MAP && map[usage] != HID_MAP_NONE ? (int)map[usage] : -1;
+}
 
 struct hid_pad {
     struct hid_field fields[HID_FIELDS_MAX];

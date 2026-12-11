@@ -13,7 +13,7 @@
 struct pad_map {
     uint16_t vid, pid;
     const char *name;           /* for the log and the compatibility table */
-    /* usage -> enum gc_in (0 = this usage is not a button on this pad). */
+    /* usage -> enum gc_in; 0 means this usage is not a button on this pad. */
     uint8_t btn[PAD_MAP_BTN];
     /* Non-zero when the axes need more than the usual X/Y/Z-Rz order; 0 today, and the
      * field is here so the next pad can be a row instead of a branch. */
