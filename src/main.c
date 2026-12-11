@@ -264,6 +264,8 @@ struct slot {
      * A self-describing pad can decode into the wrong place, and without the raw bytes
      * there is no way to see where. */
     int hid_raw_left;
+    unsigned hid_rx, hid_arms, hid_arm_fail;   /* reports and reads, for the 5 s line */
+    long hid_rx_at;
     long hid_dbg_at;
     uint32_t hid_dbg_buttons;
     int hid_dbg_seen;
@@ -713,6 +715,8 @@ static int slot_read(struct slot *s) {
         ep->ppBuffer = s->bufp; ep->pLength = s->lenv;
         ep->nFrames = 1; ep->timeout = 0; ep->aFrames = 0; ep->status = 0;
         int r = ioctl(s->fd, USB_FS_START, &st);
+        if (s->id.kind == GC_KIND_HID && r == 0) s->hid_arms++;
+        if (s->id.kind == GC_KIND_HID && r != 0) s->hid_arm_fail++;
         if (r != 0 && errno == EBUSY && s->first_arm) {
             /* EBUSY on the very first arming is not a transfer of ours: it is the one
              * the dead instance left behind. Abort it and try once more. */
@@ -963,6 +967,17 @@ static int parse_hid(struct slot *s, uint32_t len, long now) {
             o += (size_t)snprintf(hex + o, sizeof hex - o, "%s%02x", i ? " " : "", s->buf[i]);
         gc_log("%s: hid: report len=%u: %s%s", s->path, len, hex,
                len > 48 ? " …" : "");
+    }
+    /* A report we could not use is not the same as no report: say so once a second,
+     * with the length and the first byte, so a wrong report id or a short packet shows
+     * up instead of looking like silence. */
+    if (!ok && len > 0) {
+        if (now - s->hid_dbg_at >= 1000) {
+            s->hid_dbg_at = now;
+            gc_log("%s: hid: report rejected len=%u first=0x%02x (want report 0x%02x, %u bits)",
+                   s->path, len, s->buf[0], s->hid.report_id, s->hid.payload_bits);
+        }
+        return 0;
     }
     /* One line per change of the buttons, at most 20 a second: enough to see which bit
      * a press lands on, not enough to fill the log while someone plays. */
@@ -1368,7 +1383,19 @@ static int slot_poll(struct slot *s, long now) {
         s->errors = 0;
         s->last_rx = now;
         got = 1;
+        if (s->id.kind == GC_KIND_HID) s->hid_rx++;
         handle_report(s, now);
+    }
+    /* HID pads send on change only, so a quiet log cannot be told apart from a dead
+     * read without counting. One line per 5 s says whether packets come at all. */
+    if (s->id.kind == GC_KIND_HID) {
+        if (!s->hid_rx_at) s->hid_rx_at = now + 5000;
+        else if (now >= s->hid_rx_at) {
+            gc_log("%s: hid: reports %u in last 5s (arms %u, failed %u)", s->path,
+                   s->hid_rx, s->hid_arms, s->hid_arm_fail);
+            s->hid_rx = s->hid_arms = s->hid_arm_fail = 0;
+            s->hid_rx_at = now + 5000;
+        }
     }
     /* Taken on trial: a device whose interface looked right but that never sent a
      * usable report. A wrong FORMAT is remembered (the same wrong kind is not tried

@@ -244,7 +244,17 @@ static void scenario_hid_and_xinput_together(void) {
     CHECK_EQ(xi.closed, 0);
 }
 
+/* A HID pad sends on change: a quiet slot is not a dead one. If this flag ever flips
+ * for HID, pressing nothing closes the slot every 5 s. */
+static void scenario_hid_is_not_closed_for_silence(void) {
+    CHECK_EQ(pad_silence_closes(GC_KIND_HID), 0);
+    CHECK_EQ(pad_silence_closes(GC_KIND_XINPUT), 0);
+    CHECK_EQ(pad_silence_closes(GC_KIND_SWITCH), 1);
+    CHECK_EQ(pad_silence_closes(GC_KIND_DS4), 1);
+}
+
 int main(void) {
+    scenario_hid_is_not_closed_for_silence();
     scenario_xinput_has_no_trial();
     scenario_ds4_trial();
     scenario_hid_and_xinput_together();

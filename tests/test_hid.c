@@ -364,6 +364,28 @@ static void test_report_id_offset(void) {
     }
 }
 
+/* A pad sends the same report over and over when nothing moves. The decode has to
+ * succeed every time, otherwise the slot treats a finished read as "nothing came" and
+ * stops being useful. */
+static void test_repeated_report(void) {
+    struct hid_pad pad;
+    struct gc_input in, first;
+    uint8_t r[16];
+    CHECK_EQ(hid_parse_descriptor(dinput_desc, sizeof dinput_desc, 0x2dc8, 0x3105, &pad), 1);
+    memset(r, 0, sizeof r);
+    r[0] = 0x01; r[3] = 0x0f; r[4] = 0x83; r[5] = 0x7f; r[6] = 0x82; r[7] = 0x7f;
+    CHECK_EQ(hid_decode(&pad, r, 10, &first), 1);
+    CHECK_EQ(first.lx, 131);
+    CHECK_EQ(first.ly, 127);
+    for (int i = 0; i < 3; i++) {
+        CHECK_EQ(hid_decode(&pad, r, 10, &in), 1);   /* unchanged, still decoded */
+        CHECK_EQ(in.buttons, first.buttons);
+        CHECK_EQ(in.lx, first.lx);
+    }
+    /* exactly the live packet: neutral hat 0x0f is outside 0..7 and sets nothing */
+    CHECK_EQ(first.buttons, 0);
+}
+
 /* Hat right is right, not up-right and not a stick. */
 static void test_hat_directions(void) {
     struct hid_pad pad;
@@ -422,6 +444,7 @@ static void test_pick_interface(void) {
 int main(void) {
     test_dinput_live_descriptor();
     test_report_id_offset();
+    test_repeated_report();
     test_hat_directions();
     test_map_table();
     test_pick_interface();
