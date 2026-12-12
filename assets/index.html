@@ -170,6 +170,7 @@ h2:first-child { margin-top: 0; }
       <li><b>Menu + RB / Menu + LB</b><span>Next / previous profile. A notification shows its name.</span></li>
       <li><b>Xbox</b><span>The PS button, sent at once and held for as long as you hold it — never part of a shortcut.</span></li>
       <li><b>View + Menu together</b><span>Touchpad click (can be turned off in Sticks &amp; triggers).</span></li>
+      <li><b>Hold Circle on this page</b><span>Exits the mapping page (a short tap closes a dialog instead of leaving).</span></li>
     </ul>
     <h2>8BitDo adapter (hold 3 seconds)</h2>
     <ul>
@@ -243,6 +244,7 @@ var STEPS = [["deadzone_left", "Left stick dead zone", "Ignore small movements a
   ["trigger_threshold", "LT / RT press point", "How far a trigger goes before L2 / R2 counts as pressed", 1, 99]];
 var DEFAULT = "Default";
 var m = {}, saved = {}, ctl = null, ctls = [], profiles = [DEFAULT], loaded = null, menuOpen = false, armed = 0, leaveAsked = 0;
+var picker = null, liveState = null, allowExit = false, circleHoldAt = 0, exitSent = false;
 
 function $(id) { return document.getElementById(id); }
 function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -403,9 +405,10 @@ function renderRows() {
 }
 function outName(k) { for (var i = 0; i < OUT.length; i++) if (OUT[i][0] == k) return OUT[i][1]; return ""; }
 function openPicker(o) {
+  if (picker) picker.close();
   var veil = el("div", "veil"), dlg = el("div", "dlg");
-  dlg.innerHTML = "<h3>" + glyph(o) + o[1] + "</h3><p>Pick the buttons of your controller that press " + o[1] +
-    ". A button does one thing, so picking it here takes it from where it was.</p>";
+  dlg.innerHTML = "<h3>" + glyph(o) + o[1] + "</h3><p>Press any button on your controller to assign it to " + o[1] +
+    ", or click below. A button does one thing, so picking it here takes it from where it was.</p>";
   var grid = el("div", "opts");
   var draw = function () {
     grid.innerHTML = "";
@@ -416,11 +419,33 @@ function openPicker(o) {
       grid.appendChild(b);
     });
   };
+  var close = function () {
+    if (!picker) return;
+    picker = null;
+    if (veil.parentNode) document.body.removeChild(veil);
+  };
+  var curB = liveState ? liveState.buttons : 0, curLt = liveState ? liveState.lt : 0, curRt = liveState ? liveState.rt : 0;
+  picker = {
+    out: o,
+    close: close,
+    prevB: curB,
+    prevLt: curLt,
+    prevRt: curRt,
+    ready: curB === 0 && curLt <= 40 && curRt <= 40,
+    assign: function (k) {
+      m[k] = o[0];
+      renderRows();
+      refreshBar();
+      close();
+      say(label(k) + " \u2192 " + o[1], "ok");
+    }
+  };
   draw(); dlg.appendChild(grid);
   var end = el("div", "end"), done = el("button", "btn pri", "Done");
-  done.onclick = function () { document.body.removeChild(veil); };
-  veil.onclick = function (e) { if (e.target == veil) done.onclick(); };
+  done.onclick = close;
+  veil.onclick = function (e) { if (e.target == veil) close(); };
   end.appendChild(done); dlg.appendChild(end); veil.appendChild(dlg); document.body.appendChild(veil);
+  clearTimeout(poll.t); poll();
 }
 function renderSettings() {
   var o = $("settings"); o.innerHTML = "";
@@ -495,14 +520,55 @@ function poll() {
     }
     var live = null, hot = {};
     s.controllers.forEach(function (c) { if (sameCtl(c, ctl)) live = c; });
-    if (live) IN.forEach(function (k, i) {
-      if (live.buttons & (1 << i) || (k == "lt" && live.lt > 20) || (k == "rt" && live.rt > 20)) hot[m[k]] = 1;
-    });
+    liveState = live;
+    if (live) {
+      if (picker) {
+        if (!picker.ready) {
+          if (live.buttons === 0 && live.lt <= 40 && live.rt <= 40) picker.ready = true;
+          picker.prevB = live.buttons; picker.prevLt = live.lt; picker.prevRt = live.rt;
+        } else {
+          var fresh = live.buttons & ~picker.prevB;
+          var hit = null;
+          if (fresh) {
+            for (var bi = 0; bi < IN.length; bi++) if (fresh & (1 << bi)) { hit = IN[bi]; break; }
+          } else if (live.lt > 80 && picker.prevLt <= 80) {
+            hit = "lt";
+          } else if (live.rt > 80 && picker.prevRt <= 80) {
+            hit = "rt";
+          }
+          picker.prevB = live.buttons; picker.prevLt = live.lt; picker.prevRt = live.rt;
+          if (hit) picker.assign(hit);
+        }
+      } else {
+        var circleMask = 0;
+        IN.forEach(function (k, i) { if (m[k] == "circle") circleMask |= (1 << i); });
+        if (!circleMask) circleMask = (1 << 1); /* B */
+        if (live.buttons & circleMask) {
+          if (!circleHoldAt) circleHoldAt = Date.now();
+          else if (!exitSent && Date.now() - circleHoldAt >= 900) {
+            exitSent = true;
+            allowExit = true;
+            window.close();
+            if (history.length > 1) history.go(-history.length);
+            else history.back();
+          }
+        } else {
+          circleHoldAt = 0;
+        }
+      }
+      IN.forEach(function (k, i) {
+        if (live.buttons & (1 << i) || (k == "lt" && live.lt > 20) || (k == "rt" && live.rt > 20)) hot[m[k]] = 1;
+      });
+    } else {
+      circleHoldAt = 0;
+    }
     OUT.forEach(function (o) { var r = $("row_" + o[0]); if (r) r.classList.toggle("hot", !!hot[o[0]]); });
     $("banner").classList.toggle("hidden", !(live && live.switch));
   }).catch(function () {
     $("live").className = "live"; $("ver").textContent = "payload not reachable";
-  }).then(function () { if (!poll.dead) poll.t = setTimeout(poll, document.hidden ? 2000 : 250); });
+  }).then(function () {
+    if (!poll.dead) poll.t = setTimeout(poll, document.hidden ? 2000 : (picker || circleHoldAt ? 75 : 250));
+  });
 }
 
 $("tabB").onclick = function () { tab("B"); }; $("tabS").onclick = function () { tab("S"); }; $("tabH").onclick = function () { tab("H"); };
@@ -526,6 +592,22 @@ $("kill").onclick = function () {
   }).catch(function (e) { alert("Could not stop: " + e.message); });
 };
 $("undo").onclick = undo; $("apply").onclick = apply; $("saveNew").onclick = saveNew;
+if (history.pushState) {
+  history.pushState({ gcGuard: 1 }, "");
+  window.addEventListener("popstate", function () {
+    if (allowExit) return;
+    if (picker) picker.close();
+    else say("Hold Circle to exit the page.", "warn");
+    history.pushState({ gcGuard: 1 }, "");
+  });
+}
+window.addEventListener("keydown", function (e) {
+  if (allowExit) return;
+  if (e.key == "Escape" || e.key == "Backspace" || e.keyCode == 27 || e.keyCode == 8) {
+    e.preventDefault();
+    if (picker) picker.close();
+  }
+});
 poll();
 </script>
 </body>
