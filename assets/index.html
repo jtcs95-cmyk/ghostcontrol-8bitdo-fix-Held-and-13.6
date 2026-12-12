@@ -416,8 +416,7 @@ function outName(k) { for (var i = 0; i < OUT.length; i++) if (OUT[i][0] == k) r
 function openPicker(o) {
   if (picker) picker.close();
   var veil = el("div", "veil"), dlg = el("div", "dlg");
-  dlg.innerHTML = "<h3>" + glyph(o) + o[1] + "</h3><p>Press any button on your controller to assign it to " + o[1] +
-    ", or click below. A button does one thing, so picking it here takes it from where it was.</p>";
+  dlg.innerHTML = "<h3>" + glyph(o) + o[1] + "</h3><p>Press any button, or click below.</p>";
   var grid = el("div", "opts");
   var draw = function () {
     grid.innerHTML = "";
@@ -464,7 +463,7 @@ function openTester() {
   circleHoldAt = 0;
   $("exitHint").classList.add("hidden");
   var veil = el("div", "veil"), dlg = el("div", "dlg");
-  dlg.innerHTML = "<h3>Test buttons</h3><p>Press any button or trigger on your controller to see what is registered. Only the Exit button below closes this screen.</p>";
+  dlg.innerHTML = "<h3>Test buttons</h3><p>Press any button. Click Exit below to close.</p>";
   var lastBox = el("div", "tlast", '<span>Last pressed</span><span id="tLastVal" class="mut">Waiting for input…</span>');
   var grid = el("div", "tgrid");
   IN.forEach(function (k) {
