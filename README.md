@@ -206,7 +206,7 @@ bash tests/mutations.sh
 - [`xpadneo`](https://github.com/atar-axis/xpadneo) (PR #640), reference for the Xbox Nano HID button layout.
 - [ps5-payload-dev](https://github.com/ps5-payload-dev/sdk) for the PS5 Payload SDK.
 - [itsPLK](https://github.com/itsPLK) for [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) (custom repository schema).
-- [jpemendonca](https://github.com/jpemendonca) for [OmniPad-CE](https://github.com/jpemendonca/OmniPad-CE) (Media tile registration pattern).
+- [jpemendonca](https://github.com/jpemendonca) for [OmniPad-CE](https://github.com/jpemendonca/OmniPad-CE) (Media tile registration pattern, Ximput wake code).
 
 Licensed under **GPL-3.0-or-later**, like the original GhostControl. See [LICENSE](LICENSE).
 
