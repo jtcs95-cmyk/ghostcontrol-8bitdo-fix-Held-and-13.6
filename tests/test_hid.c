@@ -59,7 +59,7 @@ static const uint8_t nano_desc[] = {
     0x05, 0x09, 0x19, 0x01, 0x29, 0x0f,
     0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0f, 0x81, 0x02,
     0x75, 0x01, 0x95, 0x01, 0x81, 0x03,
-    0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x08, 0x95, 0x01, 0x81, 0x42,
+    0x05, 0x01, 0x09, 0x39, 0x15, 0x01, 0x25, 0x08, 0x75, 0x08, 0x95, 0x01, 0x81, 0x42,
     0x05, 0x02, 0x09, 0xc5, 0x15, 0x00, 0x26, 0xff, 0x03, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
     0x09, 0xc4, 0x15, 0x00, 0x26, 0xff, 0x03, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
     0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34,
@@ -135,20 +135,40 @@ static void test_nano(void) {
     CHECK_STR_HAS(pad.collections, "vendor(0xFF45/0x63)");
     CHECK_EQ(pad.others, 2);
 
+    /* Hat 1..8: 0 is null (neutral, must NOT report GI_UP); 1=Up, 3=Right, 5=Down, 7=Left. */
     memset(r, 0, sizeof r);
-    r[0] = 0x01; r[1] = 1u << 3; r[3] = 8;       /* usage 4 = X */
+    r[0] = 0x01; r[3] = 0;
+    CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
+    CHECK_EQ(in.buttons, 0);
+    r[3] = 1; CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1); CHECK_EQ(in.buttons, GI_BIT(GI_UP));
+    r[3] = 3; CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1); CHECK_EQ(in.buttons, GI_BIT(GI_RIGHT));
+    r[3] = 5; CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1); CHECK_EQ(in.buttons, GI_BIT(GI_DOWN));
+    r[3] = 7; CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1); CHECK_EQ(in.buttons, GI_BIT(GI_LEFT));
+
+    memset(r, 0, sizeof r);
+    r[0] = 0x01; r[1] = 1u << 3; r[3] = 0;       /* usage 4 = X */
     CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
     CHECK_EQ(in.buttons, GI_BIT(GI_X));
 
     memset(r, 0, sizeof r);
-    r[0] = 0x01; r[2] = 1u << 4; r[3] = 8;       /* usage 13 = Guide */
+    r[0] = 0x01; r[2] = 1u << 4; r[3] = 0;       /* usage 13 = Guide */
     CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
     CHECK_EQ(in.buttons, GI_BIT(GI_XBOX));
 
     memset(r, 0, sizeof r);
-    r[0] = 0x01; r[3] = 8; r[4] = 0xff; r[5] = 0x03;  /* Brake = LT */
+    r[0] = 0x01; r[3] = 0; r[4] = 0xff; r[5] = 0x03;  /* Brake = LT */
     CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 1);
     CHECK_EQ(in.lt, 255); CHECK_EQ(in.rt, 0);
+
+    /* GameSir G7 SE (3537:1082): same Android/D-input button layout; digital b9/b10 ignored. */
+    CHECK_EQ(hid_parse_descriptor(nano_desc, sizeof nano_desc, 0x3537, 0x1082, &pad), 1);
+    CHECK_EQ(pad.map[4], GI_X);
+    CHECK_EQ(pad.map[5], GI_Y);
+    CHECK_EQ(pad.map[7], GI_LB);
+    CHECK_EQ(pad.map[8], GI_RB);
+    CHECK_EQ(pad.map[9], HID_MAP_NONE);
+    CHECK_EQ(pad.map[10], HID_MAP_NONE);
+    CHECK_EQ(pad.map[11], GI_VIEW);
 
     hid_map_text(&pad, text, sizeof text);
     CHECK(strstr(text, "=b3") == NULL);

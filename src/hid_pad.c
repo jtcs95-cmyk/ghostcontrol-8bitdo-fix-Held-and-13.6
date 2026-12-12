@@ -336,7 +336,15 @@ int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
                 case 0x33: out->rx = axis(v, f->logical_min, f->logical_max); used = 1; break;
                 case 0x34: out->ry = axis(v, f->logical_min, f->logical_max); used = 1; break;
                 case 0x35: out->ry = axis(v, f->logical_min, f->logical_max); used = 1; break;
-                case 0x39: hat_to_buttons(v, out); used = 1; break;
+                case 0x39:
+                    if (f->logical_max > f->logical_min) {
+                        if ((int32_t)v >= f->logical_min && (int32_t)v <= f->logical_max)
+                            hat_to_buttons((uint32_t)((int32_t)v - f->logical_min), out);
+                    } else {
+                        hat_to_buttons(v, out);
+                    }
+                    used = 1;
+                    break;
                 case 0x90: if (v) out->buttons |= GI_BIT(GI_UP); used = 1; break;
                 case 0x91: if (v) out->buttons |= GI_BIT(GI_DOWN); used = 1; break;
                 case 0x92: if (v) out->buttons |= GI_BIT(GI_RIGHT); used = 1; break;
