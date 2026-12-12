@@ -531,26 +531,33 @@ static void cycle_profile(struct slot *s, int dir) {
 }
 
 static long g_capture_until;
+static int g_capture_mode;
 static int g_capture_release;
 
-void gc_capture(int on) {
-    if (on) {
+void gc_capture(int mode) {
+    if (mode > 0) {
         g_capture_until = now_ms() + 4000;
+        g_capture_mode = mode;
         g_capture_release = 1;
     } else {
         g_capture_until = 0;
+        g_capture_mode = 0;
     }
 }
 
 static void inject(struct slot *s, long now) {
     ScePadData p;
     struct gc_input in = s->in;
-    if (g_capture_until && now >= g_capture_until) g_capture_until = 0;
-    if (g_capture_until) {
+    if (g_capture_until && now >= g_capture_until) {
+        g_capture_until = 0;
+        g_capture_mode = 0;
+    }
+    int cap = g_capture_until ? g_capture_mode : 0;
+    if (cap == 1) {
         g_capture_release = 1;
         memset(&in, 0, sizeof in);
         in.lx = in.ly = in.rx = in.ry = 128;
-    } else if (g_capture_release) {
+    } else if (!cap && g_capture_release) {
         if (in.buttons || in.lt > 20 || in.rt > 20) {
             memset(&in, 0, sizeof in);
             in.lx = in.ly = in.rx = in.ry = 128;
@@ -562,11 +569,16 @@ static void inject(struct slot *s, long now) {
         if (in.buttons & GI_BIT(GI_XBOX)) in.buttons &= ~GI_BIT(GI_XBOX);
         else s->swallow_guide = 0;
     }
-    if (!g_capture_until && !g_capture_release) {
+    if (!cap && !g_capture_release) {
         int dir = mapper_profile_combo(&s->guide, &in.buttons, now);
         if (dir) cycle_profile(s, dir);
     }
     mapper_apply(&s->map, &in, &s->combo, now, &p);
+    if (cap == 2) {
+        p.buttons &= SCE_PAD_BUTTON_CROSS;
+        p.analogButtons.l2 = 0;
+        p.analogButtons.r2 = 0;
+    }
     scePadVirtualDeviceInsertData(s->pad, &p);
     s->last_inject = now;
 }

@@ -476,8 +476,10 @@ function openTester() {
   var close = function () {
     if (!tester) return;
     tester = null;
+    post("/capture?on=0").catch(function () {});
     if (veil.parentNode) document.body.removeChild(veil);
   };
+  post("/capture?on=2").catch(function () {});
   exitBtn.onclick = close;
   end.appendChild(exitBtn);
   dlg.appendChild(lastBox); dlg.appendChild(grid); dlg.appendChild(end);
@@ -566,7 +568,8 @@ function tab(which) {
 /* ── live status ── */
 function reloadNow() { clearTimeout(poll.t); poll.key = ""; poll(); }
 function poll() {
-  fetch("/status" + (picker ? "?cap=1" : "")).then(function (r) { return r.json(); }).then(function (s) {
+  var cap = picker ? "?cap=1" : tester ? "?cap=2" : "";
+  fetch("/status" + cap).then(function (r) { return r.json(); }).then(function (s) {
     $("live").className = "live on"; $("ver").textContent = s.version;
     var key = JSON.stringify([s.profiles, s.controllers.map(function (c) { return [c.slot, c.id, c.profile, c.pad, c.nintendo]; })]);
     if (key != poll.key) {
