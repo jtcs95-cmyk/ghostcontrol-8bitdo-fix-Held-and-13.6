@@ -206,7 +206,8 @@ bash tests/mutations.sh
 - The Linux kernel [`xpad`](https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c) driver, the reference for the Xbox GIP and Xbox 360 / XInput protocols.
 - [`xpadneo`](https://github.com/atar-axis/xpadneo) (PR #640), reference for the Xbox Nano HID button layout.
 - [ps5-payload-dev](https://github.com/ps5-payload-dev/sdk) for the PS5 Payload SDK.
-- [itsPLK](https://github.com/itsPLK) for [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) (custom repository schema) and [OmniPad-CE](https://github.com/itsPLK/OmniPad-CE) (Media tile registration pattern).
+- [itsPLK](https://github.com/itsPLK) for [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) (custom repository schema).
+- [jpemendonca](https://github.com/jpemendonca) for [OmniPad-CE](https://github.com/jpemendonca/OmniPad-CE) (Media tile registration pattern).
 
 Licensed under **GPL-3.0-or-later**, like the original GhostControl. See [LICENSE](LICENSE).
 
