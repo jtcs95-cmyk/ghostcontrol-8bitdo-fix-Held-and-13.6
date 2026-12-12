@@ -112,6 +112,12 @@ h2:first-child { margin-top: 0; }
   border: 1px solid var(--line); font-weight: 700; box-shadow: 0 4px 14px #0002; }
 .dlg.killed { width: min(440px, 94vw); text-align: center; }
 .dlg.killed h3 { justify-content: center; color: var(--err); }
+.tgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tbtn { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); min-height: 48px; }
+.tbtn.hot { border: 2px solid var(--acc); background: var(--acc-soft); }
+.tbtn small { display: block; color: var(--mut); font-size: 12px; }
+.tlast { background: var(--acc-soft); border: 1.5px solid var(--acc); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.exithint { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); z-index: 20; background: var(--card); border: 2px solid var(--acc); border-radius: 999px; padding: 10px 22px; font-weight: 700; box-shadow: 0 8px 24px #0004; }
 
 /* settings tab */
 .set { display: flex; align-items: center; gap: 16px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); margin-bottom: 8px; max-width: 760px; }
@@ -160,6 +166,7 @@ h2:first-child { margin-top: 0; }
 
 <main class="main">
   <div class="head"><h1 id="title">Buttons</h1>
+    <button class="btn" id="btnTest" style="height:38px;padding:0 16px;font-size:14px">Test buttons</button>
     <div class="seg"><button id="tabB" class="on">Buttons</button><button id="tabS">Sticks &amp; triggers</button><button id="tabH">Help</button></div></div>
   <div id="banner" class="banner hidden">This controller uses the Switch protocol (8BitDo adapter or Switch Pro): LT and RT are on / off only, without analog travel.</div>
   <section id="pageB"><div class="grid" id="rows"></div><div class="unused hidden" id="unused"></div></section>
@@ -171,6 +178,7 @@ h2:first-child { margin-top: 0; }
       <li><b>Xbox</b><span>The PS button, sent at once and held for as long as you hold it — never part of a shortcut.</span></li>
       <li><b>View + Menu together</b><span>Touchpad click (can be turned off in Sticks &amp; triggers).</span></li>
       <li><b>Hold Circle on this page</b><span>Exits the mapping page (a short tap closes a dialog instead of leaving).</span></li>
+      <li><b>Test buttons</b><span>Opens a live button check mode; only the Exit button at the bottom closes it.</span></li>
     </ul>
     <h2>8BitDo adapter (hold 3 seconds)</h2>
     <ul>
@@ -195,6 +203,7 @@ h2:first-child { margin-top: 0; }
 </div>
 <a class="savelog" href="/log" download="ghostcontrol-8bitdo-log.txt">Save log</a>
 <button class="kill" id="kill">Kill process</button>
+<div class="exithint hidden" id="exitHint">Keep holding O to exit…</div>
 
 <script>
 /* inputs, in the order of the payload's button bits */
@@ -244,7 +253,7 @@ var STEPS = [["deadzone_left", "Left stick dead zone", "Ignore small movements a
   ["trigger_threshold", "LT / RT press point", "How far a trigger goes before L2 / R2 counts as pressed", 1, 99]];
 var DEFAULT = "Default";
 var m = {}, saved = {}, ctl = null, ctls = [], profiles = [DEFAULT], loaded = null, menuOpen = false, armed = 0, leaveAsked = 0;
-var picker = null, liveState = null, allowExit = false, circleHoldAt = 0, exitSent = false;
+var picker = null, tester = null, liveState = null, allowExit = false, circleHoldAt = 0, exitSent = false;
 
 function $(id) { return document.getElementById(id); }
 function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -447,6 +456,58 @@ function openPicker(o) {
   end.appendChild(done); dlg.appendChild(end); veil.appendChild(dlg); document.body.appendChild(veil);
   clearTimeout(poll.t); poll();
 }
+function openTester() {
+  if (tester) return;
+  if (picker) picker.close();
+  circleHoldAt = 0;
+  $("exitHint").classList.add("hidden");
+  var veil = el("div", "veil"), dlg = el("div", "dlg");
+  dlg.innerHTML = "<h3>Test buttons</h3><p>Press any button or trigger on your controller to see what is registered. Only the Exit button below closes this screen.</p>";
+  var lastBox = el("div", "tlast", '<span>Last pressed</span><span id="tLastVal" class="mut">Waiting for input…</span>');
+  var grid = el("div", "tgrid");
+  IN.forEach(function (k) {
+    var d = el("div", "tbtn"); d.id = "tbtn_" + k;
+    var mapped = m[k] && m[k] != "none" ? outName(m[k]) : "not used";
+    d.innerHTML = chip(k) + "<div>" + label(k) + "<small>" + mapped + "</small></div>";
+    grid.appendChild(d);
+  });
+  var end = el("div", "end"), exitBtn = el("button", "btn pri", "Exit");
+  var close = function () {
+    if (!tester) return;
+    tester = null;
+    if (veil.parentNode) document.body.removeChild(veil);
+  };
+  exitBtn.onclick = close;
+  end.appendChild(exitBtn);
+  dlg.appendChild(lastBox); dlg.appendChild(grid); dlg.appendChild(end);
+  veil.appendChild(dlg); document.body.appendChild(veil);
+  var curB = liveState ? liveState.buttons : 0, curLt = liveState ? liveState.lt : 0, curRt = liveState ? liveState.rt : 0;
+  tester = {
+    close: close,
+    prevB: curB,
+    prevLt: curLt,
+    prevRt: curRt,
+    update: function (live) {
+      var fresh = live.buttons & ~tester.prevB;
+      var hit = null;
+      if (fresh) {
+        for (var bi = 0; bi < IN.length; bi++) if (fresh & (1 << bi)) { hit = IN[bi]; break; }
+      } else if (live.lt > 80 && tester.prevLt <= 80) hit = "lt";
+      else if (live.rt > 80 && tester.prevRt <= 80) hit = "rt";
+      tester.prevB = live.buttons; tester.prevLt = live.lt; tester.prevRt = live.rt;
+      if (hit) {
+        var mapped = m[hit] && m[hit] != "none" ? outName(m[hit]) : "not used";
+        $("tLastVal").innerHTML = chip(hit) + " " + label(hit) + " \u2192 " + mapped;
+      }
+      IN.forEach(function (k, i) {
+        var active = !!(live.buttons & (1 << i)) || (k == "lt" && live.lt > 20) || (k == "rt" && live.rt > 20);
+        var b = $("tbtn_" + k);
+        if (b) b.classList.toggle("hot", active);
+      });
+    }
+  };
+  clearTimeout(poll.t); poll();
+}
 function renderSettings() {
   var o = $("settings"); o.innerHTML = "";
   SWITCHES.forEach(function (s) {
@@ -522,7 +583,9 @@ function poll() {
     s.controllers.forEach(function (c) { if (sameCtl(c, ctl)) live = c; });
     liveState = live;
     if (live) {
-      if (picker) {
+      if (tester) {
+        tester.update(live);
+      } else if (picker) {
         if (!picker.ready) {
           if (live.buttons === 0 && live.lt <= 40 && live.rt <= 40) picker.ready = true;
           picker.prevB = live.buttons; picker.prevLt = live.lt; picker.prevRt = live.rt;
@@ -545,15 +608,22 @@ function poll() {
         if (!circleMask) circleMask = (1 << 1); /* B */
         if (live.buttons & circleMask) {
           if (!circleHoldAt) circleHoldAt = Date.now();
-          else if (!exitSent && Date.now() - circleHoldAt >= 900) {
+          var held = Date.now() - circleHoldAt;
+          if (!exitSent && held >= 1000) {
             exitSent = true;
             allowExit = true;
+            $("exitHint").textContent = "Exiting…";
+            $("exitHint").classList.remove("hidden");
             window.close();
             if (history.length > 1) history.go(-history.length);
             else history.back();
+          } else if (!exitSent) {
+            $("exitHint").textContent = "Keep holding O to exit…";
+            $("exitHint").classList.remove("hidden");
           }
         } else {
           circleHoldAt = 0;
+          $("exitHint").classList.add("hidden");
         }
       }
       IN.forEach(function (k, i) {
@@ -561,13 +631,14 @@ function poll() {
       });
     } else {
       circleHoldAt = 0;
+      $("exitHint").classList.add("hidden");
     }
     OUT.forEach(function (o) { var r = $("row_" + o[0]); if (r) r.classList.toggle("hot", !!hot[o[0]]); });
     $("banner").classList.toggle("hidden", !(live && live.switch));
   }).catch(function () {
     $("live").className = "live"; $("ver").textContent = "payload not reachable";
   }).then(function () {
-    if (!poll.dead) poll.t = setTimeout(poll, document.hidden ? 2000 : (picker || circleHoldAt ? 75 : 250));
+    if (!poll.dead) poll.t = setTimeout(poll, document.hidden ? 2000 : (picker || tester || circleHoldAt ? 75 : 250));
   });
 }
 
@@ -591,13 +662,18 @@ $("kill").onclick = function () {
     veil.appendChild(dlg); document.body.appendChild(veil);
   }).catch(function (e) { alert("Could not stop: " + e.message); });
 };
-$("undo").onclick = undo; $("apply").onclick = apply; $("saveNew").onclick = saveNew;
+$("undo").onclick = undo; $("apply").onclick = apply; $("saveNew").onclick = saveNew; $("btnTest").onclick = openTester;
 if (history.pushState) {
   history.pushState({ gcGuard: 1 }, "");
   window.addEventListener("popstate", function () {
     if (allowExit) return;
-    if (picker) picker.close();
-    else say("Hold Circle to exit the page.", "warn");
+    if (tester) {
+      /* In Test buttons mode only the Exit button closes it. */
+    } else if (picker) {
+      picker.close();
+    } else {
+      say("Hold Circle to exit the page.", "warn");
+    }
     history.pushState({ gcGuard: 1 }, "");
   });
 }
@@ -605,7 +681,7 @@ window.addEventListener("keydown", function (e) {
   if (allowExit) return;
   if (e.key == "Escape" || e.key == "Backspace" || e.keyCode == 27 || e.keyCode == 8) {
     e.preventDefault();
-    if (picker) picker.close();
+    if (!tester && picker) picker.close();
   }
 });
 poll();
