@@ -112,6 +112,10 @@ h2:first-child { margin-top: 0; }
   border: 1px solid var(--line); font-weight: 700; box-shadow: 0 4px 14px #0002; }
 .dlg.killed { width: min(440px, 94vw); text-align: center; }
 .dlg.killed h3 { justify-content: center; color: var(--err); }
+.dlg.pickdlg { width: min(420px, 94vw); text-align: center; }
+.dlg.pickdlg h3 { justify-content: center; font-size: 24px; margin-bottom: 10px; }
+.dlg.pickdlg p { font-size: 16px; margin-bottom: 18px; }
+.dlg.pickdlg .end { justify-content: center; }
 .tgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .tbtn { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); min-height: 48px; }
 .tbtn.hot { border: 2px solid var(--acc); background: var(--acc-soft); }
@@ -415,25 +419,18 @@ function renderRows() {
 function outName(k) { for (var i = 0; i < OUT.length; i++) if (OUT[i][0] == k) return OUT[i][1]; return ""; }
 function openPicker(o) {
   if (picker) picker.close();
-  var veil = el("div", "veil"), dlg = el("div", "dlg");
-  dlg.innerHTML = "<h3>" + glyph(o) + o[1] + "</h3><p>Press any button, or click below.</p>";
-  var grid = el("div", "opts");
-  var draw = function () {
-    grid.innerHTML = "";
-    IN.forEach(function (k) {
-      var on = m[k] == o[0], cur = on ? "" : m[k] && m[k] != "none" ? "now " + outName(m[k]) : "not used";
-      var b = el("button", "opt" + (on ? " on" : ""), chip(k) + "<div>" + label(k) + "<small>" + cur + "</small></div>");
-      b.onclick = function () { m[k] = on ? "none" : o[0]; draw(); renderRows(); refreshBar(); };
-      grid.appendChild(b);
-    });
-  };
+  if (tester) tester.close();
+  circleHoldAt = 0;
+  $("exitHint").classList.add("hidden");
+  var veil = el("div", "veil"), dlg = el("div", "dlg pickdlg");
+  dlg.innerHTML = "<h3>" + glyph(o) + o[1] + "</h3><p>Press the button you want to assign.</p>";
   var close = function () {
     if (!picker) return;
     picker = null;
     post("/capture?on=0").catch(function () {});
     if (veil.parentNode) document.body.removeChild(veil);
   };
-  post("/capture?on=1").catch(function () {});
+  post("/capture?on=2").catch(function () {});
   var curB = liveState ? liveState.buttons : 0, curLt = liveState ? liveState.lt : 0, curRt = liveState ? liveState.rt : 0;
   picker = {
     out: o,
@@ -450,11 +447,20 @@ function openPicker(o) {
       say(label(k) + " \u2192 " + o[1], "ok");
     }
   };
-  draw(); dlg.appendChild(grid);
-  var end = el("div", "end"), done = el("button", "btn pri", "Done");
-  done.onclick = close;
-  veil.onclick = function (e) { if (e.target == veil) close(); };
-  end.appendChild(done); dlg.appendChild(end); veil.appendChild(dlg); document.body.appendChild(veil);
+  var end = el("div", "end");
+  if (sources(o[0]).length) {
+    var clr = el("button", "btn danger", "Clear");
+    clr.onclick = function () {
+      IN.forEach(function (k) { if (m[k] == o[0]) m[k] = "none"; });
+      renderRows();
+      refreshBar();
+      close();
+    };
+    end.appendChild(clr);
+  }
+  var cancel = el("button", "btn pri", "Cancel");
+  cancel.onclick = close;
+  end.appendChild(cancel); dlg.appendChild(end); veil.appendChild(dlg); document.body.appendChild(veil);
   clearTimeout(poll.t); poll();
 }
 function openTester() {
@@ -568,7 +574,7 @@ function tab(which) {
 /* ── live status ── */
 function reloadNow() { clearTimeout(poll.t); poll.key = ""; poll(); }
 function poll() {
-  var cap = picker ? "?cap=1" : tester ? "?cap=2" : "";
+  var cap = (picker || tester) ? "?cap=2" : "";
   fetch("/status" + cap).then(function (r) { return r.json(); }).then(function (s) {
     $("live").className = "live on"; $("ver").textContent = s.version;
     var key = JSON.stringify([s.profiles, s.controllers.map(function (c) { return [c.slot, c.id, c.profile, c.pad, c.nintendo]; })]);
