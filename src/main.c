@@ -782,7 +782,20 @@ static int open_ds4(struct slot *s, int fd, const struct gc_usb_identity *id, lo
 
 static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
     static const uint8_t led[3] = { 0x01, 0x03, 0x02 };
-    (void)id; (void)now;
+    uint8_t dummy[20] = {0};
+    struct usb_ctl_request req;
+    (void)now;
+    /* Vendor wake-up control transfer for dormant 2.4 GHz XInput clones
+     * (ShanWan / Machenike / EasySMX); ignored harmlessly by Microsoft & 8BitDo. */
+    memset(&req, 0, sizeof req);
+    req.ucr_request.bmRequestType = 0xc1;
+    req.ucr_request.bRequest = 0x01;
+    USETW(req.ucr_request.wValue, 0x0100);
+    USETW(req.ucr_request.wIndex, (uint16_t)id->iface_index);
+    USETW(req.ucr_request.wLength, sizeof dummy);
+    req.ucr_data = dummy;
+    (void)ioctl(fd, USB_DO_REQUEST, &req);
+    nap(s, 20);
     if (!s->out_open) {
         gc_log("%s: xinput: no OUT endpoint, stream will not start", s->path);
         return 0;
