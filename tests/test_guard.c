@@ -59,10 +59,12 @@ static void test_device_class_and_ids(void) {
     CHECK_EQ(gc_usb_class_ok(0x01), 0);          /* audio */
     CHECK_EQ(gc_usb_class_ok(0xe0), 0);          /* wireless */
 
-    /* 8BitDo IDLE adapter must be skipped before opening */
+    /* 8BitDo IDLE receivers must be skipped before opening */
     CHECK_EQ(gc_usb_is_idle_adapter(0x2dc8, 0x3107), 1);
+    CHECK_EQ(gc_usb_is_idle_adapter(0x2dc8, 0x207d), 1);
     CHECK_EQ(gc_usb_is_idle_adapter(0x2dc8, 0x3106), 0);
     CHECK_EQ(gc_usb_is_idle_adapter(0x2dc8, 0x3105), 0);
+    CHECK_EQ(gc_usb_is_idle_adapter(0x2dc8, 0x2069), 0);
 
     /* Switch Pro & NSO pads */
     CHECK_EQ(gc_usb_kind_by_id(0x057e, 0x2009, &sony), GC_KIND_SWITCH);

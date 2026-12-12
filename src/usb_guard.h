@@ -41,10 +41,11 @@ static inline int gc_usb_class_ok(unsigned c) {
     return c == 0x00 || c == 0x03 || c == 0xef || c == 0xff;
 }
 
-/* 8BitDo USB Adapter 2 with no paired pad active enumerates as 2dc8:3107 ("IDLE"):
- * must never be opened as a pad (opening it wedges the node at EBUSY). */
+/* 8BitDo wireless receivers with no paired/active pad enumerate as "IDLE"
+ * (2dc8:3107 USB Adapter 2, 2dc8:207d Ultimate 3C+ 2.4G dongle):
+ * must never be opened as a pad (opening them wedges the node at EBUSY). */
 static inline int gc_usb_is_idle_adapter(uint16_t vid, uint16_t pid) {
-    return vid == 0x2dc8 && pid == 0x3107;
+    return vid == 0x2dc8 && (pid == 0x3107 || pid == 0x207d);
 }
 
 /* Known GIP vendors (wired Xbox One / Series protocol, interface ff/47/d0). */

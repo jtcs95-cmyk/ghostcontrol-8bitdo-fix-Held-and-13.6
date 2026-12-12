@@ -68,8 +68,8 @@ run_case "cache accepts gamepad without X axis"       src/hid_cache.c \
 run_case "cache accepts shifted page-0 descriptor"    src/hid_cache.c \
     'if (!hid_has_app_collection(&probe) || !hid_collections_real(&probe)) {' \
     'if (!hid_has_app_collection(&probe)) {'
-run_case "8BitDo IDLE 3107 not skipped"               src/usb_guard.h \
-    'return vid == 0x2dc8 && pid == 0x3107;' 'return 0;'
+run_case "8BitDo IDLE receivers not skipped"          src/usb_guard.h \
+    'return vid == 0x2dc8 && (pid == 0x3107 || pid == 0x207d);' 'return 0;'
 run_case "swallow_guide always true (eats next Xbox)" src/pad_rules.h \
     'return (buttons & GI_BIT(GI_XBOX)) != 0;' 'return 1;'
 run_case "Switch silence never neutralizes input"     src/pad_rules.h \
