@@ -52,7 +52,7 @@ cat > "$out" << EOF
       "url": "https://github.com/$repo/releases/download/$version/$asset",
       "version": "$version",
       "last_update": "$(date -u +%F)",
-      "description": "Play on the PS5 with an Xbox controller through the 8BitDo USB Adapter 2 (or a wired Xbox pad): it becomes a DualSense, with a button mapper on port 8096 and a Media tile.",
+      "description": "Play on the PS5 with Xbox, Switch, XInput, and HID/D-input controllers (wired or via 8BitDo adapters): virtual DualSense pads with a button mapper on port 8096 and a Media tile.",
       "category": "Utilities & Tools",
       "checksum": "$sha",
       "author": "kh-mitya",
