@@ -435,6 +435,7 @@ function openPicker(o) {
   picker = {
     out: o,
     close: close,
+    overBtn: false,
     prevB: curB,
     prevLt: curLt,
     prevRt: curRt,
@@ -447,19 +448,26 @@ function openPicker(o) {
       say(label(k) + " \u2192 " + o[1], "ok");
     }
   };
+  var bindActionBtn = function (btn, fn) {
+    btn.onmouseenter = btn.onfocus = function () { if (picker) picker.overBtn = true; };
+    btn.onmouseleave = btn.onblur = function () { if (picker) picker.overBtn = false; };
+    btn.onmousedown = function (e) { e.preventDefault(); fn(); };
+    btn.onclick = fn;
+  };
   var end = el("div", "end");
-  if (sources(o[0]).length) {
+  if (o[0] != "cross" && sources(o[0]).length) {
     var clr = el("button", "btn danger", "Clear");
-    clr.onclick = function () {
+    bindActionBtn(clr, function () {
       IN.forEach(function (k) { if (m[k] == o[0]) m[k] = "none"; });
       renderRows();
       refreshBar();
       close();
-    };
+      say(o[1] + " cleared", "ok");
+    });
     end.appendChild(clr);
   }
   var cancel = el("button", "btn pri", "Cancel");
-  cancel.onclick = close;
+  bindActionBtn(cancel, close);
   end.appendChild(cancel); dlg.appendChild(end); veil.appendChild(dlg); document.body.appendChild(veil);
   clearTimeout(poll.t); poll();
 }
@@ -545,6 +553,7 @@ function gone(e) {
 }
 function apply() {
   if (!ctl || ctl.profile == DEFAULT) return;
+  if (!sources("cross").length) { say("Cross must have a button assigned.", "err"); return; }
   var name = ctl.profile;
   post("/profile/apply?name=" + name, format(m)).then(function () {
     saved = parse(format(m)); render();
@@ -554,6 +563,7 @@ function apply() {
 }
 function saveNew() {
   if (!ctl) return;
+  if (!sources("cross").length) { say("Cross must have a button assigned.", "err"); return; }
   post("/profile/new?" + q(), format(m)).then(function (name) {
     ctl.profile = name; loaded = name; saved = parse(format(m));
     if (profiles.indexOf(name) < 0) profiles.push(name);
@@ -610,7 +620,10 @@ function poll() {
             hit = "rt";
           }
           picker.prevB = live.buttons; picker.prevLt = live.lt; picker.prevRt = live.rt;
-          if (hit) picker.assign(hit);
+          if (hit) {
+            var isCross = (saved[hit] == "cross" || (!saved[hit] && hit == "a"));
+            if (!(picker.overBtn && isCross)) picker.assign(hit);
+          }
         }
       } else {
         var circleMask = 0;
