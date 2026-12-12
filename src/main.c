@@ -376,7 +376,7 @@ static int pad_create(struct slot *s) {
         notify((int)(s - g_slots) + 1, "%s\nCould not connect, retrying in 10 s", type_line(s));
         return -1;
     }
-    klog_read(s, kfd, 2000, 0, 300);
+    klog_read(s, kfd, 500, 0, 50);
     struct { int32_t size, user; int32_t pad[6]; } param = { sizeof(param), 1, {0} };
     long t0 = now_ms();
     int ret = scePadVirtualDeviceAddDevice(&param, 3 /* DualSense */);
@@ -392,11 +392,13 @@ static int pad_create(struct slot *s) {
     /* If the controller was unplugged, switched mode, or we are stopping/sleeping while
      * klog waited, delete the newly created pad immediately so it never leaks. */
     struct stat st;
-    if (g_stop || g_sleeping || stat(s->path, &st) != 0 ||
+    int st_rc = stat(s->path, &st);
+    if (g_stop || g_sleeping || st_rc != 0 ||
         (s->dev_mtime && (long)st.st_mtime != s->dev_mtime)) {
         scePadVirtualDeviceDeleteDevice((int32_t)(id & 0xffffffffu));
-        gc_log("%s: device went away during pad creation, pad 0x%llx deleted",
-               s->path, (unsigned long long)id);
+        gc_log("%s: device went away during pad creation (stat=%d mtime=%ld/%ld), pad 0x%llx deleted",
+               s->path, st_rc, st_rc == 0 ? (long)st.st_mtime : -1L, s->dev_mtime,
+               (unsigned long long)id);
         return -1;
     }
     s->pad = (int32_t)(id & 0xffffffffu);
