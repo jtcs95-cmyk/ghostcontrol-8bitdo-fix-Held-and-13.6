@@ -53,9 +53,6 @@ run_case "triggers swapped (C4/C5)"                   src/hid_pad.c \
 run_case "Output item shifts Input bit offset"        src/hid_pad.c \
     '} else if (tag == 0x8) {        /* Input (Output/Feature have separate bit spaces) */' \
     '} else if (tag == 0x8 || tag == 0x9) {'
-run_case "HID with Guide/Menu wakes on any button"    src/hid_pad.c \
-    'if (gi == GI_XBOX || gi == GI_MENU) mask |= GI_BIT(gi);' \
-    'if (0 && gi) mask |= GI_BIT(gi);'
 run_case "profile combo uses View (collides 8BitDo)"  src/mapper.c \
     'const uint32_t menu = GI_BIT(GI_MENU), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);' \
     'const uint32_t menu = GI_BIT(GI_VIEW), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);'

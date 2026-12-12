@@ -219,21 +219,6 @@ int hid_has_dx(const struct hid_pad *pad) {
     return 0;
 }
 
-uint32_t hid_make_mask(const struct hid_pad *pad) {
-    uint32_t mask = 0;
-    if (!pad) return 0xffffffffu;
-    for (unsigned i = 0; i < pad->n; i++) {
-        const struct hid_field *f = &pad->fields[i];
-        if (f->usage_page != 0x09) continue;
-        for (unsigned k = 0; k < f->count; k++) {
-            uint32_t usage = k < f->n_usage ? f->usage_list[k] : f->usage + k;
-            int gi = hid_map_gi(pad->map, usage);
-            if (gi == GI_XBOX || gi == GI_MENU) mask |= GI_BIT(gi);
-        }
-    }
-    return mask ? mask : 0xffffffffu;
-}
-
 static const char *gi_name(uint8_t gi) {
     static const char *const names[] = {
         "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3",

@@ -65,12 +65,6 @@ int hid_collections_real(const struct hid_pad *pad);
 /* 1 when the gamepad has a Generic Desktop X axis (guards against truncated reads). */
 int hid_has_dx(const struct hid_pad *pad);
 
-/* Which button mask creates the virtual pad for this HID controller:
- * GI_BIT(GI_XBOX) | GI_BIT(GI_MENU) (Xbox/Home or Menu/Start/+) when mapped,
- * matching XInput and covering single Joy-Con / fightsticks without Guide;
- * 0xffffffffu (any button) only when neither is present in the descriptor. */
-uint32_t hid_make_mask(const struct hid_pad *pad);
-
 /* Compact log strings ("A=b1 B=b2 ..." and "X=0..255 ..."). */
 const char *hid_map_text(const struct hid_pad *pad, char *buf, size_t len);
 const char *hid_axes_text(const struct hid_pad *pad, char *buf, size_t len);

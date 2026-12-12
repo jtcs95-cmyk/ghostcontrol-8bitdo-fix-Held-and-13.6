@@ -224,7 +224,6 @@ struct slot {
     int hs; uint8_t seq;             /* Switch handshake */
     struct gip_state gip;
     struct hid_pad hid;
-    uint32_t hid_make_mask;          /* GI_BIT(GI_XBOX) if Guide is mapped, else any */
     struct gc_input in;
     int have_state;
     int neutralized;                 /* 1 after continuous-stream silence neutralized s->in */
@@ -707,7 +706,7 @@ struct pad_ops {
     const char *name;
     int (*open)(struct slot *s, int fd, const struct gc_usb_identity *id, long now);
     int (*parse)(struct slot *s, uint32_t len, long now);
-    uint32_t make_mask;            /* 0 = per-slot s->hid_make_mask */
+    uint32_t make_mask;
     int reopen_after_claim;
     uint16_t fixed_packet;
     long idle_release_ms;
@@ -871,7 +870,6 @@ static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, lo
                       ? "gamepad on another interface" : "not a gamepad", NULL);
         return -1;
     }
-    s->hid_make_mask = hid_make_mask(&s->hid);
     char map[160], axes[160];
     gc_log("%s: hid: iface %u report 0x%02x (%s)", s->path, id->iface_index,
            s->hid.report_id, s->hid.collections[0] ? s->hid.collections : "gamepad");
@@ -915,7 +913,7 @@ static const struct pad_ops g_ops[] = {
     { "Xbox (GIP)", open_gip,    parse_gip,    GI_BIT(GI_XBOX),                 0, 0,  0 },
     { "DS4",        open_ds4,    parse_ds4,    GI_BIT(GI_XBOX),                 0, 0,  0 },
     { "XInput",     open_xinput, parse_xinput, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS },
-    { "HID",        open_hid,    parse_hid,    0,                               1, 0,  0 },
+    { "HID",        open_hid,    parse_hid,    0xffffffffu,                     1, 0,  0 },
 };
 
 static const struct pad_ops *ops_of(unsigned kind) {
@@ -1268,9 +1266,8 @@ static int dialog_may_be_open(long now) {
 
 static void maybe_create_pad(struct slot *s, long now) {
     const struct pad_ops *ops = ops_of(s->id.kind);
-    uint32_t mask = ops->make_mask ? ops->make_mask : s->hid_make_mask;
     int clear_wait = 0;
-    const char *why = pad_block_reason(s->wait_release, s->in.buttons, mask, s->lost,
+    const char *why = pad_block_reason(s->wait_release, s->in.buttons, ops->make_mask, s->lost,
                                        g_in_console, now, s->retry_at,
                                        dialog_may_be_open(now), &clear_wait);
     if (clear_wait) s->wait_release = 0;
@@ -1397,7 +1394,8 @@ static int slot_poll(struct slot *s, long now) {
     }
     if (s->announce_at && now >= s->announce_at) {
         s->announce_at = 0;
-        notify((int)(s - g_slots) + 1, "%s\nPress Xbox to connect", type_line(s));
+        notify((int)(s - g_slots) + 1, "%s\n%s", type_line(s),
+               s->id.kind == GC_KIND_HID ? "Press any button to connect" : "Press Xbox to connect");
     }
     int n = slot_read(s);
     if (n < 0) {

@@ -34,27 +34,6 @@ static const uint8_t pad_desc[] = {
     0xc0,
 };
 
-/* Retro 8-button pad (Menu = b8, no Guide) -> hid_make_mask wakes on Menu. */
-static const uint8_t retro8_desc[] = {
-    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01,
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x08,
-    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
-    0x05, 0x01, 0x09, 0x30, 0x09, 0x31,
-    0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02,
-    0xc0,
-};
-
-/* Minimal 6-button pad (neither Guide nor Menu) -> hid_make_mask falls back to any button. */
-static const uint8_t retro6_desc[] = {
-    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01,
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x06,
-    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x06, 0x81, 0x02,
-    0x75, 0x02, 0x95, 0x01, 0x81, 0x03,
-    0x05, 0x01, 0x09, 0x30, 0x09, 0x31,
-    0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02,
-    0xc0,
-};
-
 /* Output/Feature items interleaved before Input axes, plus a second Input Report ID 2:
  * Output/Feature must NOT shift Input bit offsets, and Report ID 2 must NOT corrupt
  * Report ID 1's payload_bits or fields. */
@@ -110,7 +89,7 @@ static void test_parse_vendor_and_ok(void) {
     CHECK_STR_HAS(pad.why, "0x008c");
 }
 
-static void test_standard_gamepad_and_make_mask(void) {
+static void test_standard_gamepad(void) {
     struct hid_pad pad;
     struct gc_input in;
     uint8_t r[16];
@@ -119,7 +98,6 @@ static void test_standard_gamepad_and_make_mask(void) {
     CHECK_EQ(pad.report_id, 4);
     CHECK_EQ(pad.map[1], GI_A);
     CHECK_EQ(pad.map[11], GI_XBOX);
-    CHECK_EQ(hid_make_mask(&pad), GI_BIT(GI_XBOX) | GI_BIT(GI_MENU));
 
     memset(r, 0, sizeof r);
     r[0] = 4; r[1] = 0x01; r[3] = 2; r[4] = 0; r[5] = 255; r[6] = 64; r[7] = 192;
@@ -128,15 +106,6 @@ static void test_standard_gamepad_and_make_mask(void) {
     CHECK_EQ(in.lx, 0); CHECK_EQ(in.ly, 255); CHECK_EQ(in.rx, 64); CHECK_EQ(in.ry, 192);
     r[0] = 5;
     CHECK_EQ(hid_decode(&pad, r, sizeof r, &in), 0);
-
-    /* Retro 8-button pad has Menu (b8) but no Guide: wakes on Menu only. */
-    CHECK_EQ(hid_parse_descriptor(retro8_desc, sizeof retro8_desc, 0x1234, 0x9999, &pad), 1);
-    CHECK_EQ(pad.report_id, 0);
-    CHECK_EQ(hid_make_mask(&pad), GI_BIT(GI_MENU));
-
-    /* 6-button pad has neither Guide nor Menu: falls back to any button. */
-    CHECK_EQ(hid_parse_descriptor(retro6_desc, sizeof retro6_desc, 0x1234, 0x9998, &pad), 1);
-    CHECK_EQ(hid_make_mask(&pad), 0xffffffffu);
 }
 
 static void test_output_feature_and_second_report_id(void) {
@@ -165,7 +134,6 @@ static void test_nano(void) {
     CHECK_STR_HAS(pad.collections, "keyboard(0x06)");
     CHECK_STR_HAS(pad.collections, "vendor(0xFF45/0x63)");
     CHECK_EQ(pad.others, 2);
-    CHECK_EQ(hid_make_mask(&pad), GI_BIT(GI_XBOX) | GI_BIT(GI_MENU));
 
     memset(r, 0, sizeof r);
     r[0] = 0x01; r[1] = 1u << 3; r[3] = 8;       /* usage 4 = X */
@@ -217,7 +185,6 @@ static void test_fixture_dinput_all_bits(void) {
     CHECK_EQ(pad.report_id, 0x01);
     CHECK(hid_has_dx(&pad));
     CHECK_EQ(pad.un_seen, 0);
-    CHECK_EQ(hid_make_mask(&pad), GI_BIT(GI_XBOX) | GI_BIT(GI_MENU));
 
     hid_map_text(&pad, text, sizeof text);
     CHECK_STR_HAS(text, "A=b1");
@@ -258,7 +225,7 @@ static void test_fixture_dinput_all_bits(void) {
 
 int main(void) {
     test_parse_vendor_and_ok();
-    test_standard_gamepad_and_make_mask();
+    test_standard_gamepad();
     test_output_feature_and_second_report_id();
     test_nano();
     test_fixture_dinput_all_bits();
