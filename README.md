@@ -40,16 +40,15 @@ Up to **4 controllers at once**, in any mix of wired pads and adapters. Whatever
 | **8BitDo USB Adapter 2** | **XInput** (`View + ↑` 3 s) | Yes | Xbox / Menu | ✅ Tested |
 | | **D-Input / HID** (`View + ←` 3 s) | Yes | Any button | ✅ Tested (incl. Joy-Con) |
 | | **Switch** (`View + LB` 3 s) | On/Off | Xbox / Menu | ✅ Tested |
-| **8BitDo Ultimate 3C+ Wireless** | USB cable or 2.4 GHz dongle (XInput) | Yes | Xbox / Menu | ✅ Supported |
 | **Xbox One / Series / Elite / Elite 2** | USB cable (GIP) | Yes | Xbox | ✅ Tested |
 | | Licensed GIP wired pads (PDP, PowerA, Hori, Razer, Thrustmaster, Turtle Beach, Mad Catz, 8BitDo, GameSir, SCUF, Nacon, ASUS…) | Yes | Xbox | Accepted |
-| **Xbox 360 / XInput pads & fight sticks** | USB cable (`ff/5d/01`, e.g. GP2040-CE in Xbox mode) | Yes | Xbox / Menu | ✅ Supported |
+| **Xbox 360 / XInput pads, 2.4 GHz dongles & fight sticks** | USB (`ff/5d/01`, e.g. GP2040-CE in Xbox mode) | Yes | Xbox / Menu | ✅ Supported |
 | **HID / DirectInput gamepads** | USB cable (self-describing HID, incl. **Xbox Nano**, **GameSir G7 SE**) | Yes (if pad has them) | Any button | ✅ Tested |
 | **Switch Pro & NSO pads** | USB cable (`057e:2009`, `2017`, `2019`, `201a`, GP2040-CE in Switch mode) | On/Off | Xbox / Menu | ✅ Supported |
 | **Third-party DualShock 4 clones** | USB cable (explicit non-Sony VID:PIDs) | Yes | PS | Accepted |
 
 **Not supported:**
-- **Xbox Wireless Adapter** and **Bluetooth straight to the PS5** (PS5 does not expose third-party BT pads over USB; use a USB cable or an 8BitDo adapter).
+- **Xbox Wireless Adapter** and **direct Bluetooth to the PS5** (GhostControl only works with USB devices — use a USB cable or a USB adapter like the 8BitDo Adapter 2).
 - **8BitDo Adapter 2 in Mac / DS4 mode** (`054c:05c4`) — switch it to **XInput** (`View + ↑`), **D-Input** (`View + ←`), or **Switch** (`View + LB`).
 - **Sony DualShock 4 / DualSense** — left to the console, which already supports them natively.
 
