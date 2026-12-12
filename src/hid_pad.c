@@ -1,20 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * HID report descriptor parser and report decoder.
- *
- * Only what a gamepad needs: the top-level Application collection has to say
- * Generic Desktop / Game Pad (0x01/0x05) or Joystick (0x01/0x04) — that is what
- * tells a real pad from the vendor collections some adapters expose (our 8BitDo in
- * DualShock 4 mode answers with usage page 0x8C, which is why it is refused here).
- * Inside it, every Input item becomes a field with its usage, so the decoder knows
- * where each axis and button sits without a single id-specific line.
- *
- * Things real pads do that a naive parser gets wrong, all handled here:
- *  - a descriptor holds more than one top-level collection (the Xbox Nano has a
- *    gamepad, a keyboard and a vendor one) — only the gamepad is used;
- *  - one Usage Page stays in force for many usages, so 05 02 09 c5 … 09 c4 is two
- *    Simulation usages, not one;
- *  - Button usages are not always 1..11 in Xbox order (the Nano skips 3, 6, 9, 10),
- *    so an exception table by USB id goes first.
  */
 #include "hid_pad.h"
 #include "pad_maps.h"
@@ -24,15 +9,11 @@
 int hid_descriptor_ok(const uint8_t *d, int n) {
     int nonzero = 0;
     if (!d || n < 8) return 0;
-    if (d[0] == 0) return 0;                    /* an item prefix is never 0x00 */
+    if (d[0] == 0) return 0;                    /* 0x00 is never a valid HID item prefix */
     for (int i = 0; i < 8 && i < n; i++) if (d[i]) nonzero = 1;
     return nonzero;
 }
 
-/* ── buttons ────────────────────────────────────────────────────────────── */
-
-/* The usual order, used by every pad that numbers its buttons 1..11. A pad that does
- * not is a row in pad_maps.c — the parser never looks at an id itself. */
 static void map_from_table(struct hid_pad *pad, uint16_t vid, uint16_t pid) {
     static const uint8_t order[] = {
         GI_A, GI_B, GI_X, GI_Y, GI_LB, GI_RB, GI_VIEW, GI_MENU, GI_LS, GI_RS, GI_XBOX
@@ -49,14 +30,12 @@ static void map_from_table(struct hid_pad *pad, uint16_t vid, uint16_t pid) {
     pad->map_name = "standard Xbox order";
 }
 
-/* ── descriptor parsing ─────────────────────────────────────────────────── */
-
 struct id_bits { uint8_t id; uint32_t bits; };
 
 static uint32_t *bits_of(struct id_bits *t, unsigned *n, uint8_t id) {
     for (unsigned i = 0; i < *n; i++)
         if (t[i].id == id) return &t[i].bits;
-    if (*n >= 8) return &t[0].bits;         /* more report ids than a pad needs */
+    if (*n >= 8) return &t[0].bits;
     t[*n].id = id; t[*n].bits = 0;
     return &t[(*n)++].bits;
 }
@@ -69,7 +48,6 @@ static int32_t item_value(const uint8_t *p, unsigned size, int sign) {
     return v;
 }
 
-/* "gamepad(0x01) keyboard(0x05) vendor(0xFF45/0x63)" — one string for the log. */
 static void note_collection(struct hid_pad *pad, uint32_t page, uint32_t usage) {
     char one[40];
     const char *what = 0;
@@ -88,9 +66,8 @@ static void note_collection(struct hid_pad *pad, uint32_t page, uint32_t usage) 
                  have ? " " : "", one);
 }
 
-/* Do we know what to do with this input field? */
 static int usage_known(uint16_t page, uint32_t usage) {
-    if (page == 0x09) return 1;             /* a Button: the map decides if it is one */
+    if (page == 0x09) return 1;
     if (page == 0x01)
         return (usage >= 0x30 && usage <= 0x39) || (usage >= 0x90 && usage <= 0x93);
     if (page == 0x02) return usage == 0xc4 || usage == 0xc5;
@@ -106,19 +83,21 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
     int32_t lmin = 0, lmax = 0;
     uint32_t rsize = 0, rcount = 0;
     uint8_t report_id = 0;
-    int app = 0;                            /* inside a gamepad Application collection */
+    int app = 0;
     int saw_app = 0;
     size_t i = 0;
 
     if (!d || !pad || n == 0) return 0;
     memset(pad, 0, sizeof *pad);
     memset(ib, 0, sizeof ib);
+    memset(usages, 0, sizeof usages);
     map_from_table(pad, vid, pid);
+
     while (i < n) {
         uint8_t prefix = d[i];
         unsigned size, type, tag;
         int32_t val;
-        if (prefix == 0xfe) {               /* long item: length, tag, data */
+        if (prefix == 0xfe) {               /* long item */
             if (i + 1 >= n) break;
             i += 3 + d[i + 1];
             continue;
@@ -147,42 +126,49 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
             } else if (tag == 0xc) {        /* End Collection */
                 if (depth) depth--;
                 if (!depth) app = 0;
-            } else if (tag == 0x8) {        /* Input */
+            } else if (tag == 0x8) {        /* Input (Output/Feature have separate bit spaces) */
                 uint32_t *bits = bits_of(ib, &nib, report_id);
-                if (app && !(val & 0x01) && pad->n < HID_FIELDS_MAX) {   /* 0x01 = Constant */
-                    struct hid_field *f = &pad->fields[pad->n++];
-                    uint32_t u = nusages ? usages[0] : ((uint32_t)usage_page << 16) | usage_min;
-                    f->report_id = report_id;
-                    f->bit_offset = (uint16_t)*bits;
-                    f->size = (uint8_t)rsize;
-                    f->count = (uint8_t)rcount;
-                    f->usage_page = (uint16_t)(u >> 16);
-                    f->usage = (uint16_t)(u & 0xffff);
-                    f->n_usage = (uint8_t)(nusages ? (nusages > 8 ? 8 : nusages) : 1);
-                    for (unsigned k2 = 0; k2 < f->n_usage; k2++)
-                        f->usage_list[k2] = (uint16_t)(usages[k2] & 0xffff);
-                    f->logical_min = lmin;
-                    f->logical_max = lmax;
-                    f->is_input = 1;
-                    f->is_relative = (val & 0x04) != 0;
-                    if (!pad->report_id) pad->report_id = report_id;
-                    if (!usage_known(f->usage_page, f->usage) && !pad->un_seen) {
-                        pad->un_seen = 1;
-                        pad->un_page = f->usage_page;
-                        pad->un_usage = f->usage;
-                        pad->un_report = report_id;
+                if (app && !(val & 0x01) && pad->n < HID_FIELDS_MAX) {
+                    if (!pad->has_report_id) {
+                        pad->has_report_id = 1;
+                        pad->report_id = report_id;
+                    }
+                    if (report_id == pad->report_id) {
+                        struct hid_field *f = &pad->fields[pad->n++];
+                        uint32_t u = nusages ? usages[0] : ((uint32_t)usage_page << 16) | usage_min;
+                        f->report_id = report_id;
+                        f->bit_offset = (uint16_t)*bits;
+                        f->size = (uint8_t)rsize;
+                        f->count = (uint8_t)rcount;
+                        f->usage_page = (uint16_t)(u >> 16);
+                        f->usage = (uint16_t)(u & 0xffff);
+                        if (nusages) {
+                            f->n_usage = (uint8_t)(nusages > 8 ? 8 : nusages);
+                            for (unsigned k2 = 0; k2 < f->n_usage; k2++)
+                                f->usage_list[k2] = (uint16_t)(usages[k2] & 0xffff);
+                        } else {
+                            f->n_usage = 1;
+                            f->usage_list[0] = f->usage;
+                        }
+                        f->logical_min = lmin;
+                        f->logical_max = lmax;
+                        f->is_relative = (val & 0x04) != 0;
+                        if (!usage_known(f->usage_page, f->usage) && !pad->un_seen) {
+                            pad->un_seen = 1;
+                            pad->un_page = f->usage_page;
+                            pad->un_usage = f->usage;
+                            pad->un_report = report_id;
+                        }
                     }
                 }
                 *bits += rsize * rcount;
-            } else if (tag == 0x9 || tag == 0xb) {   /* Output, Feature: count them */
-                uint32_t *bits = bits_of(ib, &nib, report_id);
-                *bits += rsize * rcount;
             }
             nusages = 0;
+            usage_min = 0;
         } else if (type == 1) {             /* global */
             int32_t sv = item_value(d + i + 1, size, 1);
             switch (tag) {
-            case 0x0: usage_page = (uint16_t)val; break;   /* until the next one */
+            case 0x0: usage_page = (uint16_t)val; break;
             case 0x1: lmin = sv; break;
             case 0x2: lmax = sv; break;
             case 0x7: rsize = (uint32_t)val; break;
@@ -195,14 +181,12 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
             } else if (tag == 0x1) {
                 usage_min = (uint16_t)val;
             } else if (tag == 0x2) {
-                /* Usage Minimum/Maximum is how buttons are described: keep the first
-                 * usage and let the k-th value become usage_min + k. Report Count says
-                 * how many there are. */
                 if (nusages < 16) usages[nusages++] = ((uint32_t)usage_page << 16) | usage_min;
             }
         }
         i += 1 + size;
     }
+
     if (!saw_app) {
         snprintf(pad->why, sizeof pad->why, "no top-level Application collection");
         return 0;
@@ -212,7 +196,7 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
             snprintf(pad->why, sizeof pad->why, "a gamepad collection with no input fields");
         return 0;
     }
-    pad->why[0] = 0;                        /* a gamepad was found: the others are fine */
+    pad->why[0] = 0;
     for (unsigned k = 0; k < pad->n; k++) {
         unsigned end = pad->fields[k].bit_offset + pad->fields[k].size * pad->fields[k].count;
         if (end > pad->payload_bits) pad->payload_bits = (uint16_t)end;
@@ -235,13 +219,19 @@ int hid_has_dx(const struct hid_pad *pad) {
     return 0;
 }
 
-int hid_pick_interface(const struct hid_pad *cand, unsigned n) {
-    for (unsigned i = 0; i < n; i++)
-        if (cand[i].n > 0 && cand[i].payload_bits > 0) return (int)i;
-    return -1;
+uint32_t hid_make_mask(const struct hid_pad *pad) {
+    if (!pad) return 0xffffffffu;
+    for (unsigned i = 0; i < pad->n; i++) {
+        const struct hid_field *f = &pad->fields[i];
+        if (f->usage_page != 0x09) continue;
+        for (unsigned k = 0; k < f->count; k++) {
+            uint32_t usage = k < f->n_usage ? f->usage_list[k] : f->usage + k;
+            if (hid_map_gi(pad->map, usage) == GI_XBOX)
+                return GI_BIT(GI_XBOX);
+        }
+    }
+    return 0xffffffffu;
 }
-
-/* ── text for the log ───────────────────────────────────────────────────── */
 
 static const char *gi_name(uint8_t gi) {
     static const char *const names[] = {
@@ -269,51 +259,29 @@ const char *hid_axes_text(const struct hid_pad *pad, char *buf, size_t len) {
     buf[0] = 0;
     for (unsigned i = 0; i < pad->n && o < len; i++) {
         const struct hid_field *f = &pad->fields[i];
-        const char *name = 0;
         unsigned count = f->count ? f->count : 1;
-        if (count > 1) {
-            /* X, Y, Z, Rz arrive as one field with Report Count 4: every value has its
-             * own usage, so the log has to name them all. */
-            for (unsigned k = 0; k < count && o < len; k++) {
-                uint32_t use = k < f->n_usage ? f->usage_list[k] : f->usage + k;
-                const char *n = 0;
-                if (f->usage_page == 0x01) {
-                    switch (use) {
-                    case 0x30: n = "X"; break;  case 0x31: n = "Y"; break;
-                    case 0x32: n = "Z"; break;  case 0x33: n = "Rx"; break;
-                    case 0x35: n = "Rz"; break; case 0x34: n = "Ry"; break;
-                    }
-                } else if (f->usage_page == 0x02) {
-                    if (use == 0xc5) n = "LT";
-                    if (use == 0xc4) n = "RT";
+        for (unsigned k = 0; k < count && o < len; k++) {
+            uint32_t use = k < f->n_usage ? f->usage_list[k] : f->usage + k;
+            const char *name = 0;
+            if (f->usage_page == 0x01) {
+                switch (use) {
+                case 0x30: name = "X"; break;  case 0x31: name = "Y"; break;
+                case 0x32: name = "Z"; break;  case 0x33: name = "Rx"; break;
+                case 0x34: name = "Ry"; break; case 0x35: name = "Rz"; break;
+                case 0x39: name = "hat"; break;
                 }
-                if (!n) continue;
-                int w2 = snprintf(buf + o, o < len ? len - o : 0, "%s%s=%ld..%ld",
-                                  o ? " " : "", n, (long)f->logical_min, (long)f->logical_max);
-                if (w2 > 0) o += (size_t)w2;
+            } else if (f->usage_page == 0x02) {
+                if (use == 0xc5) name = "LT";
+                else if (use == 0xc4) name = "RT";
             }
-            continue;
+            if (!name) continue;
+            int w = snprintf(buf + o, o < len ? len - o : 0, "%s%s=%ld..%ld",
+                             o ? " " : "", name, (long)f->logical_min, (long)f->logical_max);
+            if (w > 0) o += (size_t)w;
         }
-        if (f->usage_page == 0x01) {
-            switch (f->usage) {
-            case 0x30: name = "X"; break;  case 0x31: name = "Y"; break;
-            case 0x32: name = "Z"; break;  case 0x33: name = "Rx"; break;
-            case 0x35: name = "Rz"; break; case 0x34: name = "Ry"; break;
-            case 0x39: name = "hat"; break;
-            }
-        } else if (f->usage_page == 0x02) {
-            if (f->usage == 0xc5) name = "LT";      /* brake */
-            if (f->usage == 0xc4) name = "RT";      /* accelerator */
-        }
-        if (!name) continue;
-        int w = snprintf(buf + o, o < len ? len - o : 0, "%s%s=%ld..%ld", o ? " " : "",
-                         name, (long)f->logical_min, (long)f->logical_max);
-        if (w > 0) o += (size_t)w;
     }
     return buf;
 }
-
-/* ── decoding ───────────────────────────────────────────────────────────── */
 
 static uint32_t bits_at(const uint8_t *p, uint32_t len, uint32_t off, unsigned size) {
     uint32_t v = 0;
@@ -364,34 +332,34 @@ int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
         p = report;
         n = len;
     }
-    if (pad->payload_bits && n * 8 < pad->payload_bits) return 0;   /* cut short */
+    if (pad->payload_bits && n * 8 < pad->payload_bits) return 0;
     memset(out, 0, sizeof *out);
     out->lx = out->ly = out->rx = out->ry = 128;
 
     for (unsigned i = 0; i < pad->n; i++) {
         const struct hid_field *f = &pad->fields[i];
+        if (f->is_relative) continue;
         for (unsigned k = 0; k < f->count; k++) {
             uint32_t v = bits_at(p, n, (uint32_t)f->bit_offset + k * f->size, f->size);
             uint32_t usage = k < f->n_usage ? f->usage_list[k] : f->usage + k;
-            if (f->is_relative) continue;           /* mice, wheels: not a pad axis */
-            if (f->usage_page == 0x01) {            /* Generic Desktop */
+            if (f->usage_page == 0x01) {
                 switch (usage) {
                 case 0x30: out->lx = axis(v, f->logical_min, f->logical_max); used = 1; break;
                 case 0x31: out->ly = axis(v, f->logical_min, f->logical_max); used = 1; break;
                 case 0x32: out->rx = axis(v, f->logical_min, f->logical_max); used = 1; break;
                 case 0x33: out->rx = axis(v, f->logical_min, f->logical_max); used = 1; break;
-                case 0x35: out->ry = axis(v, f->logical_min, f->logical_max); used = 1; break;
                 case 0x34: out->ry = axis(v, f->logical_min, f->logical_max); used = 1; break;
+                case 0x35: out->ry = axis(v, f->logical_min, f->logical_max); used = 1; break;
                 case 0x39: hat_to_buttons(v, out); used = 1; break;
                 case 0x90: if (v) out->buttons |= GI_BIT(GI_UP); used = 1; break;
                 case 0x91: if (v) out->buttons |= GI_BIT(GI_DOWN); used = 1; break;
                 case 0x92: if (v) out->buttons |= GI_BIT(GI_RIGHT); used = 1; break;
                 case 0x93: if (v) out->buttons |= GI_BIT(GI_LEFT); used = 1; break;
                 }
-            } else if (f->usage_page == 0x02) {     /* Simulation Controls */
+            } else if (f->usage_page == 0x02) {
                 if (usage == 0xc5) { out->lt = axis(v, f->logical_min, f->logical_max); used = 1; }
                 if (usage == 0xc4) { out->rt = axis(v, f->logical_min, f->logical_max); used = 1; }
-            } else if (f->usage_page == 0x09) {     /* Button */
+            } else if (f->usage_page == 0x09) {
                 int gi = hid_map_gi(pad->map, usage);
                 if (gi >= 0) {
                     if (v) out->buttons |= GI_BIT(gi);

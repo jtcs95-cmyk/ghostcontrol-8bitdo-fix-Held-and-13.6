@@ -5,53 +5,89 @@
 
 /* Read-only identification of a supported controller:
  *   GC_KIND_SWITCH  057e:2009, 2017, 2019, 201a (8BitDo adapter in Switch mode,
- *                   Switch Pro, the NSO pads): HID 03/00/00, IN 0x81,
- *                   OUT 0x01/0x02, 64-byte packets;
- *   GC_KIND_GIP     Xbox One / Series by wire: vendor interface ff/47/d0;
- *   GC_KIND_DS4     a DualShock 4 by cable, and every adapter that presents as
- *                   one: HID 03/00/00 with an interrupt IN of 64 bytes. Sony's
- *                   own ids (054c:05c4, 09cc, 0ba0) are marked sony = 1 and left
- *                   to the console unless GC_DS4_TAKE_SONY is set — the console
- *                   keeps their data endpoints. Third-party pads that speak the
- *                   same report (146b:0d06/0d08 Nacon/BDA, 3285:0d16/0d17 Nacon)
- *                   are ours. The OUT endpoint is not required — DualShock 4 sends
- *                   its lightbar/rumble report 0x05 out of the box, and that is
- *                   not wired up yet;
- *   GC_KIND_XINPUT  the "Xbox 360 controller": vendor interface ff/5d/01 with a
- *                   short interrupt IN. No vendor is checked, because any vendor
- *                   ships one (045e:028e, fight sticks, the 8BitDo adapter in
- *                   X-input mode 2dc8:3106);
- *   GC_KIND_HID     any other pad that describes itself: HID 03/00/00 with an
- *                   interrupt IN, taken last, after the four above. Its report
- *                   descriptor decides whether it is a gamepad at all (the Xbox Nano
- *                   045e:0b4e is one: device class 0xef, pad on a HID interface).
+ *                   Switch Pro, NSO pads): HID 03/00/00, IN 0x81, OUT 0x01/0x02, 64 B;
+ *   GC_KIND_GIP     Xbox One / Series by wire: vendor interface ff/47/d0 (known vendors);
+ *   GC_KIND_DS4     explicit DualShock 4 VID:PIDs only: HID 03/00/00 with IN <= 64 B.
+ *                   Sony's own ids (054c:05c4, 09cc, 0ba0) are marked sony = 1 and left
+ *                   to the console; explicit third-party DS4 clones (146b:0d06/0d08,
+ *                   3285:0d16/0d17) are claimed;
+ *   GC_KIND_XINPUT  Xbox 360 / XInput: vendor interface ff/5d/01 with interrupt IN <= 32 B
+ *                   (045e:028e, fight sticks, 8BitDo adapter in X-input mode 2dc8:3106);
+ *   GC_KIND_HID     any other self-describing HID gamepad: HID 03/00/00 with interrupt IN
+ *                   <= 64 B (8BitDo D-input 2dc8:3105, Xbox Nano 045e:0b4e, G7 SE, ...).
  *
- * Fail-closed twice: the device's own class must be 0x00, 0x03 or 0xff — a
- * headset, a dock, a speaker, a printer or a camera is refused before its
- * configuration is even read — and then the interface must carry one of the
- * signatures above. Nothing here detaches, resets, claims or writes. */
-enum { GC_KIND_NONE = 0, GC_KIND_SWITCH = 1, GC_KIND_GIP = 2, GC_KIND_DS4 = 3, GC_KIND_XINPUT = 4,
-       GC_KIND_HID = 5 };
+ * Nothing here detaches, resets, claims or writes. */
+enum {
+    GC_KIND_NONE = 0,
+    GC_KIND_SWITCH = 1,
+    GC_KIND_GIP = 2,
+    GC_KIND_DS4 = 3,
+    GC_KIND_XINPUT = 4,
+    GC_KIND_HID = 5
+};
+
 struct gc_usb_identity {
     unsigned kind, iface_index, in_ep, out_ep;
     uint16_t vid, pid;
-    /* A Sony-vid DualShock 4: the console keeps its data endpoints (AnyPad
-     * refuses these for the same reason, usb_pad.c:651), so it is only taken
-     * when the owner asks for it. */
-    int sony;
-    /* Why nothing was taken, for the log: NULL when the device was accepted.
-     * Points at a static buffer inside usb_guard.c (single-threaded use). */
-    const char *skip;
+    int sony;           /* 1: Sony-VID DualShock 4 (console keeps its data endpoints) */
+    const char *skip;   /* NULL when accepted; else reason (static buffer in usb_guard.c) */
 };
 
 enum { GC_USB_NO = 0, GC_USB_YES = 1, GC_USB_INVALID = -1, GC_USB_STORAGE = -2 };
 
-/* The device's own class must be one of these before its configuration is even read:
- * 0x00 (class on the interfaces), 0x03 (HID) or 0xff (vendor). 0xef is the composite
- * device class ("miscellaneous, use the interface association descriptors") — the Xbox
- * Nano (045e:0b4e) reports it while its pad sits on a plain HID interface inside. */
+/* Allowed device-level classes: 0x00 (per-interface), 0x03 (HID), 0xef (composite/IAD),
+ * 0xff (vendor). Audio, storage, hubs, CDC, printers, cameras and wireless are refused. */
 static inline int gc_usb_class_ok(unsigned c) {
     return c == 0x00 || c == 0x03 || c == 0xef || c == 0xff;
+}
+
+/* 8BitDo USB Adapter 2 with no paired pad active enumerates as 2dc8:3107 ("IDLE"):
+ * must never be opened as a pad (opening it wedges the node at EBUSY). */
+static inline int gc_usb_is_idle_adapter(uint16_t vid, uint16_t pid) {
+    return vid == 0x2dc8 && pid == 0x3107;
+}
+
+/* Known GIP vendors (wired Xbox One / Series protocol, interface ff/47/d0). */
+static inline int gc_usb_gip_vendor(uint16_t vid) {
+    switch (vid) {
+    case 0x045e: /* Microsoft */
+    case 0x0738: /* Mad Catz */
+    case 0x0e6f: /* PDP */
+    case 0x0f0d: /* Hori */
+    case 0x044f: /* Thrustmaster */
+    case 0x10f5: /* Turtle Beach */
+    case 0x1532: /* Razer */
+    case 0x20d6: /* BDA */
+    case 0x24c6: /* PowerA */
+    case 0x2dc8: /* 8BitDo */
+    case 0x2e24: /* Hyperkin */
+    case 0x294b: /* Snakebyte */
+    case 0x2e95: /* SCUF */
+    case 0x2c16: /* Priferential */
+    case 0x3285: /* Nacon */
+    case 0x3537: /* GameSir */
+    case 0x0b05: /* ASUS */
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* Explicit VID:PID classification tried before interface-based kinds (XInput, HID). */
+static inline unsigned gc_usb_kind_by_id(uint16_t vid, uint16_t pid, int *sony) {
+    if (sony) *sony = 0;
+    if (vid == 0x057e && (pid == 0x2009 || pid == 0x2017 || pid == 0x2019 || pid == 0x201a))
+        return GC_KIND_SWITCH;
+    if (vid == 0x054c && (pid == 0x05c4 || pid == 0x09cc || pid == 0x0ba0)) {
+        if (sony) *sony = 1;
+        return GC_KIND_DS4;
+    }
+    if ((vid == 0x146b && (pid == 0x0d06 || pid == 0x0d08)) ||
+        (vid == 0x3285 && (pid == 0x0d16 || pid == 0x0d17)))
+        return GC_KIND_DS4;
+    if (gc_usb_gip_vendor(vid))
+        return GC_KIND_GIP;
+    return GC_KIND_NONE;
 }
 
 static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
@@ -94,9 +130,6 @@ static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
                 if (d[2] == 0x81) in = d[2];
                 if (d[2] == 0x01 || d[2] == 0x02) out = d[2];
             } else if (match && want == GC_KIND_XINPUT && type == 3 && packet && packet <= 32) {
-                /* The 20-byte report rides an interrupt IN of 32 bytes; the
-                 * matching OUT (0x02 on an Xbox 360 pad) is where the LED /
-                 * init packet goes, so it is recorded but never required. */
                 if ((d[2] & 0x80) && !in) in = d[2];
                 if (!(d[2] & 0x80) && !out) out = d[2];
             } else if (match && (want == GC_KIND_GIP || want == GC_KIND_DS4 ||
@@ -114,15 +147,8 @@ static inline int gc_usb_parse_config(const uint8_t *p, size_t n, unsigned want,
     return found ? GC_USB_YES : GC_USB_NO;
 }
 
-/* Returns the controller kind (GC_KIND_*), GC_KIND_NONE for anything else;
- * id->vid / id->pid are set for any device whose descriptor could be read, and
- * id->skip says why a device was left alone. */
+/* Returns GC_KIND_*, or GC_KIND_NONE for anything else; sets id->vid/pid and id->skip. */
 unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id);
 
-/* The same, ignoring the kinds whose bit is set in `skip` (1u << GC_KIND_*). A device
- * refused on trial as a DualShock 4 gets another look as a self-describing HID pad. */
-unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip);
-
-/* The same, but only the interface with this index may match (-1: any). Used when a
- * device with two HID interfaces told us which one is the gamepad. */
+/* Same, restricting matching to interface number `want_iface` (-1: any). */
 unsigned gc_usb_inspect_iface(int fd, struct gc_usb_identity *id, int want_iface);

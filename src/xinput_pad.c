@@ -1,30 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * XInput ("Xbox 360 controller") over USB: 20-byte report, wMaxPacketSize 32.
- *
- *   0      always 0x00 (xpad refuses anything else)
- *   1      always 0x14, the report length
- *   2      d-pad 0x01 up, 0x02 down, 0x04 left, 0x08 right;
- *          start 0x10, back 0x20, L3 0x40, R3 0x80
- *   3      LB 0x01, RB 0x02, guide 0x04, A 0x10, B 0x20, X 0x40, Y 0x80
- *   4-5    LT, RT
- *   6-7    left X  (int16 LE, 0 centred, up/right positive)
- *   8-9    left Y
- *   10-11  right X
- *   12-13  right Y
- *
- * Taken from the Linux driver, not from memory: xpad360_process_packet in
- * drivers/input/joystick/xpad.c (buttons data[2]/data[3], triggers data[4]/[5],
- * sticks data[6..13], and `~` on both Y axes because XInput counts up positive
- * while the pad we fake counts up negative). The remaining 6 bytes are padding
- * and are not read. */
+ * Layout matches Linux xpad.c (xpad360_process_packet); both Y axes inverted. */
 #include "xinput_pad.h"
-#include <errno.h>
-#include <string.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
-#include <dev/usb/usb.h>
-#include <dev/usb/usb_ioctl.h>
-#include <dev/usb/usb_endian.h>
 
 static uint8_t stick(int16_t v) {
     return (uint8_t)(((int32_t)v + 32768) >> 8);   /* -32768..32767 -> 0..255 */
@@ -47,7 +24,7 @@ int xinput_handle_packet(const uint8_t *b, uint32_t len, struct gc_input *o) {
     if (b[2] & 0x80) btn |= GI_BIT(GI_RS);
     if (b[3] & 0x01) btn |= GI_BIT(GI_LB);
     if (b[3] & 0x02) btn |= GI_BIT(GI_RB);
-    if (b[3] & 0x04) btn |= GI_BIT(GI_XBOX);   /* guide, the PS button */
+    if (b[3] & 0x04) btn |= GI_BIT(GI_XBOX);   /* guide */
     if (b[3] & 0x10) btn |= GI_BIT(GI_A);
     if (b[3] & 0x20) btn |= GI_BIT(GI_B);
     if (b[3] & 0x40) btn |= GI_BIT(GI_X);

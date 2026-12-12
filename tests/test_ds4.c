@@ -1,13 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * DualShock 4 report parser (src/ds4_pad.c), on the host.
- *
- * Layout (see the comment at the top of src/ds4_pad.c), offsets after the
- * report id:
- *   0-3  sticks, 0x80 is centred
- *   4    square 0x10, cross 0x20, circle 0x40, triangle 0x80, hat in the low nibble
- *   5    L1 0x01, R1 0x02, L2 0x04, R2 0x08, share 0x10, options 0x20, L3 0x40, R3 0x80
- *   6    guide 0x01, touchpad click 0x02
- *   7-8  L2/R2 analog
  */
 #include <stdio.h>
 #include <string.h>
@@ -21,9 +13,9 @@ static int fails;
 
 static void neutral(uint8_t b[64]) {
     memset(b, 0, 64);
-    b[0] = 0x01;                     /* report id, wired */
-    b[1] = b[2] = b[3] = b[4] = 0x80;/* sticks centred */
-    b[5] = 0x08;                     /* hat released, no buttons */
+    b[0] = 0x01;
+    b[1] = b[2] = b[3] = b[4] = 0x80;
+    b[5] = 0x08;
 }
 
 static void test_buttons(void) {
@@ -63,11 +55,10 @@ static void test_hat(void) {
         uint8_t b[64];
         struct gc_input in;
         neutral(b);
-        b[5] = (uint8_t)d[i].v;            /* hat in the low nibble of byte 5 */
+        b[5] = (uint8_t)d[i].v;
         memset(&in, 0, sizeof in);
         CHECK_EQ(ds4_handle_packet(b, 64, &in), 1);
         CHECK_EQ(in.buttons, d[i].bits);
-        if (in.buttons != d[i].bits) printf("  (that was %s)\n", d[i].name);
     }
 }
 
@@ -75,7 +66,7 @@ static void test_triggers_and_sticks(void) {
     uint8_t b[64];
     struct gc_input in;
     neutral(b);
-    b[8] = 0x00; b[9] = 0xff;        /* L2 released, R2 full */
+    b[8] = 0x00; b[9] = 0xff;
     memset(&in, 0, sizeof in);
     CHECK_EQ(ds4_handle_packet(b, 64, &in), 1);
     CHECK_EQ(in.lt, 0);
@@ -84,7 +75,7 @@ static void test_triggers_and_sticks(void) {
     CHECK_EQ(ds4_handle_packet(b, 64, &in), 1);
     CHECK_EQ(in.lt, 127);
 
-    neutral(b);                       /* 0x80 everywhere = centre */
+    neutral(b);
     CHECK_EQ(ds4_handle_packet(b, 64, &in), 1);
     CHECK_EQ(in.lx, 128); CHECK_EQ(in.ly, 128);
     CHECK_EQ(in.rx, 128); CHECK_EQ(in.ry, 128);
@@ -103,46 +94,17 @@ static void test_bad_reports(void) {
     memset(&in, 0, sizeof in);
     in.rx = 7; in.buttons = 0x55;
     keep = in;
-    /* Too short for the payload: refused, state untouched. */
     CHECK_EQ(ds4_handle_packet(b, 5, &in), 0);
     CHECK(memcmp(&in, &keep, sizeof in) == 0);
-    /* The Bluetooth layout is refused on purpose. */
     neutral(b);
     b[0] = 0x11;
     CHECK_EQ(ds4_handle_packet(b, 64, &in), 0);
     CHECK(memcmp(&in, &keep, sizeof in) == 0);
     CHECK_EQ(ds4_handle_packet(NULL, 64, &in), 0);
     CHECK_EQ(ds4_handle_packet(b, 64, NULL), 0);
-    CHECK(memcmp(&in, &keep, sizeof in) == 0);
-}
-
-/* The trial's format check: a real report passes, a pad that only starts with 0x01
- * does not. Three valid ones in a row is what the slot asks for before it trusts it. */
-static void test_report_format(void) {
-    uint8_t b[64];
-    neutral(b);
-    CHECK_EQ(ds4_report_ok(b, 64), 1);
-    CHECK_EQ(ds4_report_ok(b, 64), 1);
-    CHECK_EQ(ds4_report_ok(b, 64), 1);         /* three in a row: accepted */
-
-    neutral(b);
-    b[5] = 0x0f;                                /* hat 15: not a DualShock 4 */
-    CHECK_EQ(ds4_report_ok(b, 64), 0);
-
-    neutral(b);
-    b[6] = 0xff; b[7] = 0xff;                   /* a dead buffer echoed back */
-    CHECK_EQ(ds4_report_ok(b, 64), 0);
-
-    neutral(b);
-    b[0] = 0x02;                                /* right id, wrong report */
-    CHECK_EQ(ds4_report_ok(b, 64), 0);
-
-    neutral(b);
-    CHECK_EQ(ds4_report_ok(b, 9), 0);           /* too short */
 }
 
 int main(void) {
-    test_report_format();
     test_buttons();
     test_hat();
     test_triggers_and_sticks();

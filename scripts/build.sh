@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
-# Build one payload with the right banner — the only supported way.
+# Build one payload in an isolated /tmp copy from committed HEAD inside
+# ps5upload-payload-build:latest.
 #
-#   scripts/build.sh              -> ghostcontrol-8bitdo v0.7-alpha3
-#   scripts/build.sh alpha3-verbose
-#   scripts/build.sh alpha3-guide
-#
-# Why not plain `make`: the banner lives in src/main.c as the default
-# VERSION "ghostcontrol-8bitdo v0.6", so a bare make produces a v0.6 payload that is
-# really alpha3 (that is how a v0.6 banner ended up on the console). This script exports
-# HEAD into a clean tree, rewrites that one line, builds inside the payload docker image
-# and prints the banner it really got plus the sha256.
+#   scripts/build.sh [version-tag] [dest.elf] [--tester]
+#   scripts/build.sh v0.7-test /path/to/GC_v0.7-test_8bitdo.elf --tester
 set -eu
 
-banner="${1:-alpha3}"
-case "$banner" in
-    alpha3|alpha3-verbose|alpha3-guide|alpha2) ;;
-    *) echo "usage: $0 [alpha3|alpha3-verbose|alpha3-guide|alpha2]" >&2; exit 2 ;;
-esac
+tag="${1:-v0.7-test}"
+dest="${2:-}"
+tester=""
+for arg in "$@"; do
+    if [ "$arg" = "--tester" ]; then tester="GC_TESTER=1"; fi
+done
+if [ "$dest" = "--tester" ]; then dest=""; fi
+banner="ghostcontrol-8bitdo ${tag}"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d /tmp/gc-build-XXXXXX)"
@@ -24,30 +21,29 @@ trap 'rm -rf "$tmp"' EXIT
 
 git -C "$root" archive HEAD | tar -x -C "$tmp"
 
-python3 - "$tmp/src/main.c" "$banner" <<'PY'
-import re, sys
-path, banner = sys.argv[1], sys.argv[2]
-s = open(path, encoding='utf-8').read()
-new = '#define VERSION   "ghostcontrol-8bitdo v0.7-%s"' % banner
-s2, n = re.subn(r'^#define VERSION .*$', new, s, count=1, flags=re.M)
-if n != 1:
-    sys.exit('error: VERSION line not found in src/main.c — update scripts/build.sh')
-open(path, 'w', encoding='utf-8').write(s2)
-PY
-
 docker run --rm -u "$(id -u):$(id -g)" -v "$tmp:/src" -w /src \
     -e PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk \
-    ps5upload-payload-build:latest bash -lc 'make' 2>&1 | tee "$tmp/build.log" >/dev/null
-warnings=$(grep -c warning "$tmp/build.log" || true)
-errors=$(grep -c 'error:' "$tmp/build.log" || true)
+    ps5upload-payload-build:latest \
+    make "GC_VERSION=${banner}" $tester > "$tmp/build.log" 2>&1 || {
+        echo "build failed:" >&2
+        cat "$tmp/build.log" >&2
+        exit 1
+    }
+
+warnings=$(grep -ci 'warning' "$tmp/build.log" || true)
 elf="$tmp/ghostcontrol-8bitdo.elf"
 if [ ! -f "$elf" ]; then
-    echo "build failed:" >&2
-    grep -E 'error:|warning:' "$tmp/build.log" | head -20 >&2
+    echo "build failed: ELF not produced" >&2
+    cat "$tmp/build.log" >&2
     exit 1
 fi
+
 echo "banner in binary: $(strings "$elf" | grep -m1 'ghostcontrol-8bitdo v' || echo '?')"
-echo "warnings: $warnings   errors: $errors"
+echo "tester log: ${tester:-off}"
+echo "warnings: $warnings"
 sha256sum "$elf"
-echo "elf: $elf (copied nowhere — use the path above or -o)"
-if [ "${2:-}" ]; then cp "$elf" "$2"; echo "copied to $2"; fi
+if [ -n "$dest" ]; then
+    mkdir -p "$(dirname "$dest")"
+    cp "$elf" "$dest"
+    echo "copied to $dest"
+fi

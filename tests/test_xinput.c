@@ -11,7 +11,6 @@
 #include <string.h>
 
 #include "xinput_pad.h"
-#include "ds4_pad.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)

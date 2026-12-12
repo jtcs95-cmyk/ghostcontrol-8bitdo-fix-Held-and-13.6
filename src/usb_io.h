@@ -7,27 +7,40 @@
 #include <dev/usb/usb.h>
 #include <dev/usb/usb_ioctl.h>
 
-/* Synchronous write on OUT (ep_index 1), for the protocol modules. It reaps whatever
- * completes first and drops a foreign completion, so it is only safe while no IN
- * transfer is queued — which holds inside a report handler, where the read was already
- * collected. Everything main.c sends goes through pad_send, which keeps the IN
- * completion for the next read instead of dropping it. */
-static inline int usb_send(int fd, struct usb_fs_endpoint *eps, const uint8_t *data, uint32_t len) {
+/* Single synchronous OUT write path (ep_index 1) for main.c and all protocol modules.
+ * Preserves any IN (ep_index 0) completion that lands during the write by setting
+ * *in_done = 1 instead of dropping it. On EBUSY from START, reaps the stale
+ * completion, stops ep 1, settles 20 ms, and retries START once. Only a completion
+ * for a transfer we started counts as our answer. */
+static inline int usb_send(int fd, struct usb_fs_endpoint *eps, int *in_done,
+                           const void *data, uint32_t len) {
     void *bufs[1] = { (void *)data };
     uint32_t lens[1] = { len };
     struct usb_fs_endpoint *ep = &eps[1];
+    struct usb_fs_start st = { .ep_index = 1 };
     ep->ppBuffer = bufs; ep->pLength = lens; ep->nFrames = 1;
     ep->timeout = 150; ep->flags = 0; ep->aFrames = 0; ep->status = 0;
-    struct usb_fs_start start = { .ep_index = 1 };
-    if (ioctl(fd, USB_FS_START, &start) != 0) return -errno;
-    for (int w = 0; w < 20; w++) {
+    if (ioctl(fd, USB_FS_START, &st) != 0) {
+        if (errno != EBUSY) return -errno;
+        struct usb_fs_complete c = { .ep_index = 1 };
+        struct usb_fs_stop stop = { .ep_index = 1 };
+        if (ioctl(fd, USB_FS_COMPLETE, &c) == 0 && c.ep_index == 0 && in_done)
+            *in_done = 1;
+        ioctl(fd, USB_FS_STOP, &stop);
+        usleep(20 * 1000);
+        if (ioctl(fd, USB_FS_START, &st) != 0) return -EBUSY;
+    }
+    for (int spins = 0; spins < 32; spins++) {
         struct usb_fs_complete c = { .ep_index = 1 };
         if (ioctl(fd, USB_FS_COMPLETE, &c) == 0) {
-            if (c.ep_index == 1) return ep->status ? -EIO : 0;
-            continue;
+            if (c.ep_index == 0) {
+                if (in_done) *in_done = 1;
+                continue;
+            }
+            return ep->status ? -EIO : 0;
         }
-        if (errno != EBUSY) return -errno;
-        usleep(10000);
+        if (errno != EBUSY && errno != ETIMEDOUT && errno != EAGAIN) return -errno;
+        usleep(4000);
     }
     struct usb_fs_stop stop = { .ep_index = 1 };
     ioctl(fd, USB_FS_STOP, &stop);

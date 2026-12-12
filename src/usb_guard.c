@@ -6,51 +6,8 @@
 #include <dev/usb/usb_ioctl.h>
 #include <dev/usb/usb_endian.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/ioctl.h>
-
-/* Vendors whose wired pads speak GIP — and GIP is what the interface itself
- * says: class 0xff, subclass 0x47, protocol 0xd0, read by gc_usb_parse_config
- * below. The list is the wired id table of xone (github.com/medusalix/xone,
- * transport/wired.c), which matches every one of these vendors together with
- * exactly those interface criteria, so each entry has a device behind it that
- * really speaks GIP. A vendor that only does XInput is not here: its pad fails
- * the interface check anyway, and the entry would promise support we do not
- * have. Microsoft is our own entry (xone matches its pads elsewhere). */
-static const struct { uint16_t vid; const char *name; } gip_vendors[] = {
-    { 0x045e, "Microsoft" },
-    { 0x0738, "Mad Catz" },
-    { 0x0e6f, "PDP" },
-    { 0x0f0d, "Hori" },
-    { 0x044f, "Thrustmaster" },
-    { 0x10f5, "Turtle Beach" },
-    { 0x1532, "Razer" },
-    { 0x20d6, "BDA" },
-    { 0x24c6, "PowerA" },
-    { 0x2dc8, "8BitDo" },
-    { 0x2e24, "Hyperkin" },
-    { 0x294b, "Snakebyte" },
-    { 0x2e95, "SCUF" },
-    { 0x2c16, "Priferential" },
-    { 0x3285, "Nacon" },
-    { 0x3537, "GameSir" },
-    { 0x0b05, "ASUS" },
-};
-
-static int gip_vendor(uint16_t vid) {
-    for (unsigned i = 0; i < sizeof gip_vendors / sizeof gip_vendors[0]; i++)
-        if (gip_vendors[i].vid == vid) return 1;
-    return 0;
-}
-
-/* Allow-list, not a black list: a controller is 0x00 (class on its interfaces,
- * the usual case for HID and vendor pads), 0x03 (HID) or 0xff (vendor). Every
- * other class is refused here, before the configuration is even read, so the
- * things below are never opened, let alone claimed: audio 0x01 (headsets,
- * speakers, docks with a sound card), CDC 0x02 / 0x0a, image 0x06, printer
- * 0x07, storage 0x08, hub 0x09, smart card 0x0b, video 0x0e, wireless 0xe0. */
-static int device_class_ok(uint8_t c) {
-    return gc_usb_class_ok(c);
-}
 
 static const char *class_name(unsigned c) {
     switch (c) {
@@ -70,15 +27,31 @@ static const char *class_name(unsigned c) {
     }
 }
 
-/* One line for the log, built here: usb_guard.c has no logger of its own and
- * the caller already knows the device path. Single-threaded use. */
-static char g_skip[96];
+/* Single-threaded scratch buffer for id->skip reasons. */
+static char g_skip[128];
+
+/* Describe the observed interfaces of the active configuration for rejection logs. */
+static void format_seen_ifaces(const uint8_t *p, size_t n, char *out, size_t cap) {
+    size_t o = (size_t)snprintf(out, cap, "no pad interface (saw ");
+    int any = 0;
+    for (size_t pos = 9; pos < n && o + 12 < cap;) {
+        if (n - pos < 2 || p[pos] < 2 || p[pos] > n - pos) break;
+        const uint8_t *d = p + pos;
+        if (d[1] == 4 && d[0] >= 9 && d[3] == 0) {
+            o += (size_t)snprintf(out + o, cap - o, "%s%02x/%02x/%02x",
+                                  any ? ", " : "", d[5], d[6], d[7]);
+            any = 1;
+        }
+        pos += d[0];
+    }
+    snprintf(out + o, o < cap ? cap - o : 0, "%s)", any ? "" : "none");
+}
 
 /* One pass over the device's configurations looking for one kind.
- * 1: there and sane, `sel` filled; 0: not there; -1: storage or malformed. */
+ * 1: found and sane, `sel` filled; 0: not found; -1: storage or malformed. */
 static int try_kind(int fd, const struct usb_device_descriptor *dev,
                     const struct usb_config_descriptor *active, unsigned want, int want_iface,
-                    struct gc_usb_identity *sel) {
+                    struct gc_usb_identity *sel, uint8_t *active_buf, size_t *active_len) {
     int active_seen = 0, active_match = 0;
     struct gc_usb_identity selected = {0};
     for (unsigned cfg = 0; cfg < dev->bNumConfigurations; ++cfg) {
@@ -89,11 +62,15 @@ static int try_kind(int fd, const struct usb_device_descriptor *dev,
         if (ioctl(fd, USB_GET_FULL_DESC, &full) != 0 || full.ugd_actlen > sizeof(bytes))
             return -1;
         int r = gc_usb_parse_config(bytes, full.ugd_actlen, want, want_iface, &cand);
-        if (r < 0) return -1;                          /* storage or malformed */
+        if (r < 0) return -1;
         if (bytes[5] == active->bConfigurationValue) {
             if (active_seen++ || bytes[4] != active->bNumInterface ||
                 ((unsigned)bytes[2] | ((unsigned)bytes[3] << 8)) != (unsigned)UGETW(active->wTotalLength))
                 return -1;
+            if (active_buf && active_len && !*active_len) {
+                memcpy(active_buf, bytes, full.ugd_actlen);
+                *active_len = full.ugd_actlen;
+            }
             if (r == GC_USB_YES) { selected = cand; active_match = 1; }
         }
     }
@@ -106,79 +83,70 @@ static int try_kind(int fd, const struct usb_device_descriptor *dev,
     return 1;
 }
 
-static unsigned inspect(int fd, struct gc_usb_identity *id, unsigned skip, int want_iface) {
+static unsigned inspect(int fd, struct gc_usb_identity *id, int want_iface) {
     struct usb_device_descriptor dev = {0};
     struct usb_config_descriptor active = {0};
     if (ioctl(fd, USB_GET_DEVICE_DESC, &dev) != 0 || dev.bLength != 18 ||
-        dev.bDescriptorType != 1 || !dev.bNumConfigurations || dev.bNumConfigurations > 8)
+        dev.bDescriptorType != 1 || !dev.bNumConfigurations || dev.bNumConfigurations > 8) {
+        id->skip = "no device descriptor";
         return GC_KIND_NONE;
-    id->skip = "no device descriptor";
-    if (!device_class_ok(dev.bDeviceClass)) {
+    }
+    uint16_t vid = UGETW(dev.idVendor), pid = UGETW(dev.idProduct);
+    id->vid = vid; id->pid = pid;
+    if (!gc_usb_class_ok(dev.bDeviceClass)) {
         snprintf(g_skip, sizeof g_skip, "class 0x%02x (%s)", dev.bDeviceClass,
                  class_name(dev.bDeviceClass));
         id->skip = g_skip;
         return GC_KIND_NONE;
     }
-    uint16_t vid = UGETW(dev.idVendor), pid = UGETW(dev.idProduct);
-    id->vid = vid; id->pid = pid;          /* for any device: scan() watches for IDLE */
-    /* One descriptor read is enough for everything else on the bus. The
-     * 8BitDo adapter changes PID when it changes mode, which re-enumerates it. */
-    /* 057e:2009 is the Switch Pro (and the 8BitDo adapter in Switch mode); 2017,
-     * 2019 and 201a are the NSO pads (SNES, N64, Genesis): same protocol and the
-     * same reports, only another id. */
-    unsigned by_id = vid == 0x057e && (pid == 0x2009 || pid == 0x2017 || pid == 0x2019 || pid == 0x201a) ? GC_KIND_SWITCH :
-                    /* DualShock 4 by cable, and every adapter that presents as one:
-                     * the pad is a plain HID device, the id is all the hint we need,
-                     * gc_usb_parse_config then insists on HID 03/00/00 with an
-                     * interrupt IN. DS3 (0268) is deliberately not here. */
-                    vid == 0x054c && (pid == 0x05c4 || pid == 0x09cc || pid == 0x0ba0) ? GC_KIND_DS4 :
-                    /* Third-party pads that speak the DualShock 4 report: the
-                     * console does not know them as its own, so their endpoints
-                     * stay ours. Ids from SDL's controller_ds4 table. */
-                    ((vid == 0x146b && (pid == 0x0d06 || pid == 0x0d08)) ||
-                     (vid == 0x3285 && (pid == 0x0d16 || pid == 0x0d17))) ? GC_KIND_DS4 :
-                    gip_vendor(vid) ? GC_KIND_GIP : GC_KIND_NONE;
-    if (ioctl(fd, USB_GET_CONFIG_DESC, &active) != 0 ||
-        active.bLength != 9 || active.bDescriptorType != 2)
+    if (gc_usb_is_idle_adapter(vid, pid)) {
+        id->skip = "8BitDo adapter idle (no controller)";
         return GC_KIND_NONE;
-    /* XInput carries no vendor: a cheap pad, a fight stick, an 8BitDo adapter in
-     * X-input mode (2dc8:3106) and an Xbox 360 pad are all over the map. The
-     * interface is the evidence (ff/5d/01 with a short interrupt IN), so it is
-     * tried last: a pad already known by its id is never taken for one. */
-    /* Order matters: an id says what a device is, so that goes first. Then DS4 by
-     * its HID interface alone — every dongle in DS4 mode looks like one, and the
-     * vendor is no help (GameSir, Brook, Nacon, Mayflash all differ). XInput last,
-     * because more than one pad claims that interface. */
-    unsigned kinds[4] = { by_id, GC_KIND_DS4, GC_KIND_XINPUT, GC_KIND_HID };
+    }
+    int sony = 0;
+    unsigned by_id = gc_usb_kind_by_id(vid, pid, &sony);
+    if (ioctl(fd, USB_GET_CONFIG_DESC, &active) != 0 ||
+        active.bLength != 9 || active.bDescriptorType != 2) {
+        id->skip = "no config descriptor";
+        return GC_KIND_NONE;
+    }
+    /* Order: explicit VID:PID protocol first (Switch, explicit DS4, GIP),
+     * then XInput (ff/5d/01), then generic self-describing HID (03/00/00).
+     * XInput must precede HID so composite XInput pads with a secondary HID
+     * interface are never misrouted as HID. */
+    unsigned kinds[3] = { by_id, GC_KIND_XINPUT, GC_KIND_HID };
+    uint8_t active_buf[1024];
+    size_t active_len = 0;
     int refused = 0;
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < 3; i++) {
         struct gc_usb_identity sel = {0};
-        int r;
         if (!kinds[i]) continue;
-        if (skip & (1u << kinds[i])) continue;
-        if (i && kinds[i] == kinds[i - 1]) continue;
-        r = try_kind(fd, &dev, &active, kinds[i], want_iface, &sel);
+        int r = try_kind(fd, &dev, &active, kinds[i], want_iface, &sel, active_buf, &active_len);
         if (r < 0) refused = 1;
         if (r <= 0) continue;
-        sel.kind = kinds[i]; sel.vid = vid; sel.pid = pid;
-        sel.sony = vid == 0x054c && kinds[i] == GC_KIND_DS4;
+        sel.kind = kinds[i];
+        sel.vid = vid;
+        sel.pid = pid;
+        sel.sony = (kinds[i] == GC_KIND_DS4 && sony);
         *id = sel;
         id->skip = NULL;
         return kinds[i];
     }
-    if (refused) id->skip = "storage or broken descriptors";
-    else id->skip = "no pad interface (ff/47/d0, ff/5d/01, HID 03/00/00)";
+    if (refused) {
+        id->skip = "storage or broken descriptors";
+    } else if (active_len >= 9) {
+        format_seen_ifaces(active_buf, active_len, g_skip, sizeof g_skip);
+        id->skip = g_skip;
+    } else {
+        id->skip = "no pad interface";
+    }
     return GC_KIND_NONE;
 }
 
-unsigned gc_usb_inspect_mask(int fd, struct gc_usb_identity *id, unsigned skip) {
-    return inspect(fd, id, skip, -1);
-}
-
 unsigned gc_usb_inspect_iface(int fd, struct gc_usb_identity *id, int want_iface) {
-    return inspect(fd, id, 0, want_iface);
+    return inspect(fd, id, want_iface);
 }
 
 unsigned gc_usb_inspect(int fd, struct gc_usb_identity *id) {
-    return inspect(fd, id, 0, -1);
+    return inspect(fd, id, -1);
 }

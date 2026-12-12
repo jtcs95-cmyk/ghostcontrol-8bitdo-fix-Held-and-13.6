@@ -3,23 +3,20 @@
  * mode: the 80 02 / 80 04 handshake, then full (0x30) or simple reports. */
 #include "switch_pad.h"
 #include "usb_io.h"
-#include <errno.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
 
-static int send_cmd(int fd, struct usb_fs_endpoint *eps, uint8_t a, uint8_t b) {
+static int send_cmd(int fd, struct usb_fs_endpoint *eps, int *in_done, uint8_t a, uint8_t b) {
     uint8_t buf[2] = { a, b };
-    return usb_send(fd, eps, buf, 2);
+    return usb_send(fd, eps, in_done, buf, 2);
 }
 
-static int send_subcmd(int fd, struct usb_fs_endpoint *eps, uint8_t *seq,
+static int send_subcmd(int fd, struct usb_fs_endpoint *eps, int *in_done, uint8_t *seq,
                        uint8_t subcmd, uint8_t arg) {
     static const uint8_t rumble[8] = {0x00,0x01,0x40,0x40,0x00,0x01,0x40,0x40};
     uint8_t buf[12] = {0x01, *seq};
     memcpy(buf + 2, rumble, 8);
     buf[10] = subcmd; buf[11] = arg;
-    int r = usb_send(fd, eps, buf, sizeof(buf));
+    int r = usb_send(fd, eps, in_done, buf, sizeof(buf));
     if (r == 0) *seq = (uint8_t)((*seq + 1) & 0x0f);
     return r;
 }
@@ -28,8 +25,7 @@ static uint8_t stick(uint16_t v) { if (v > 4095) v = 4095; return (uint8_t)((v *
 /* Switch reports stick up as high values; PlayStation expects up = 0. */
 static uint8_t stick_y(uint16_t v) { return (uint8_t)(255u - stick(v)); }
 
-/* Buttons by position, in Xbox terms: Switch B (bottom) is Xbox A, and so on.
- * right: [3] in full reports, [1] in simple; shared: [4] / [2]; left: [5] / [8] */
+/* Buttons by position, in Xbox terms: Switch B (bottom) is Xbox A, and so on. */
 static uint32_t buttons(uint8_t br, uint8_t bs, uint8_t bl) {
     uint32_t b = 0;
     if (br & 0x04) b |= GI_BIT(GI_A);
@@ -47,7 +43,6 @@ static uint32_t buttons(uint8_t br, uint8_t bs, uint8_t bl) {
     return b;
 }
 
-/* Full report: [3] right buttons, [4] shared, [5] left buttons, [6..11] sticks */
 static void parse_full(const uint8_t *b, struct gc_input *o) {
     uint8_t br = b[3], bs = b[4], bl = b[5];
     uint32_t btn = buttons(br, bs, bl);
@@ -64,8 +59,6 @@ static void parse_full(const uint8_t *b, struct gc_input *o) {
     o->rt = (br & 0x80) ? 255 : 0;
 }
 
-/* Simple report, sent until the handshake switches the pad to full reports:
- * [1] right buttons, [2] shared, [3] hat, [4..7] sticks (8 bit), [8] L/ZL */
 static void parse_simple(const uint8_t *b, struct gc_input *o) {
     static const uint32_t hat[8] = {
         GI_BIT(GI_UP), GI_BIT(GI_UP) | GI_BIT(GI_RIGHT), GI_BIT(GI_RIGHT),
@@ -79,8 +72,9 @@ static void parse_simple(const uint8_t *b, struct gc_input *o) {
     o->rt = (br & 0x80) ? 255 : 0;
 }
 
-int switch_handle_packet(int fd, struct usb_fs_endpoint *eps, const uint8_t *buf,
-                         uint32_t len, int *hs, uint8_t *seq, struct gc_input *out) {
+int switch_handle_packet(int fd, struct usb_fs_endpoint *eps, int *in_done,
+                         const uint8_t *buf, uint32_t len, int *hs, uint8_t *seq,
+                         struct gc_input *out) {
     if (len == 0) return 0;
     switch (buf[0]) {
     case 0x30: case 0x00:                      /* full input report */
@@ -98,16 +92,16 @@ int switch_handle_packet(int fd, struct usb_fs_endpoint *eps, const uint8_t *buf
         return 1;
     case 0x81:                                 /* USB handshake */
         if (len < 2) return 0;
-        if (*hs == HS_STREAMING) { *hs = HS_WAIT_81_01; return 0; }   /* controller restarted */
+        if (*hs == HS_STREAMING) { *hs = HS_WAIT_81_01; return 0; }
         if (buf[1] == 0x01 && *hs == HS_WAIT_81_01) {
-            if (send_cmd(fd, eps, 0x80, 0x02)) return -1;
+            if (send_cmd(fd, eps, in_done, 0x80, 0x02)) return -1;
             *hs = HS_WAIT_81_02;
         } else if (buf[1] == 0x02 && *hs <= HS_WAIT_81_02) {
-            if (send_cmd(fd, eps, 0x80, 0x04)) return -1;
-            if (send_subcmd(fd, eps, seq, 0x40, 0x01) ||   /* IMU on       */
-                send_subcmd(fd, eps, seq, 0x48, 0x01) ||   /* vibration on */
-                send_subcmd(fd, eps, seq, 0x30, 0x01) ||   /* player LED 1 */
-                send_subcmd(fd, eps, seq, 0x03, 0x30))     /* full reports */
+            if (send_cmd(fd, eps, in_done, 0x80, 0x04)) return -1;
+            if (send_subcmd(fd, eps, in_done, seq, 0x40, 0x01) ||   /* IMU on       */
+                send_subcmd(fd, eps, in_done, seq, 0x48, 0x01) ||   /* vibration on */
+                send_subcmd(fd, eps, in_done, seq, 0x30, 0x01) ||   /* player LED 1 */
+                send_subcmd(fd, eps, in_done, seq, 0x03, 0x30))     /* full reports */
                 return -1;
             *hs = HS_STREAMING;
         }
