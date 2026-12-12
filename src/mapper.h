@@ -35,15 +35,15 @@ struct gc_profile {
 struct gc_combo { int mode; uint32_t first, tap; int tap_frames; long t0; };
 
 void mapper_defaults(struct gc_profile *p);
-/* View + RB = next profile, View + LB = previous, one per controller. */
+/* Menu (Start) + RB = next profile, Menu (Start) + LB = previous, one per controller. */
 struct gc_guide { int mode; uint32_t prev; };
 
 /* Turn controller state into DualSense input. */
 void mapper_apply(const struct gc_profile *p, const struct gc_input *in,
                   struct gc_combo *combo, long now_ms, ScePadData *out);
-/* Watch for View + LB/RB in *buttons and hide that chord from the game; returns +1
- * (next profile), -1 (previous) or 0. The Xbox button takes no part: it goes to the
- * console at once and for as long as it is held, like a real DualSense's PS button. */
+/* Watch for Menu + LB/RB in *buttons and hide that chord from the game; returns +1
+ * (next profile), -1 (previous) or 0. Avoids colliding with 8BitDo's View + LB mode
+ * switch, and never holds back the Xbox/PS button. */
 int mapper_profile_combo(struct gc_guide *g, uint32_t *buttons, long now_ms);
 
 /* Text form of a profile. parse: 0 ok, else the failing line

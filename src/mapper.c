@@ -65,21 +65,21 @@ static int apply_combo(struct gc_combo *c, uint32_t *b, long now) {
 }
 
 int mapper_profile_combo(struct gc_guide *g, uint32_t *b, long now) {
-    const uint32_t view = GI_BIT(GI_VIEW), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);
+    const uint32_t menu = GI_BIT(GI_MENU), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);
     uint32_t down = *b & ~g->prev;              /* pressed since last time */
     int dir = 0;
     (void)now;
     g->prev = *b;
-    /* View + LB/RB only, and the Xbox button is never part of a combo: a PS press
-     * must reach the console at once, held for exactly as long as the button is. */
+    /* Menu (Start) + LB/RB: avoids colliding with 8BitDo's View + LB mode combo,
+     * and never holds back the Xbox/PS button. */
     if (g->mode == 0) {
-        if ((*b & view) && (down & (lb | rb))) { dir = (down & rb) ? 1 : -1; g->mode = 1; }
-    } else if (!(*b & (view | lb | rb))) {
+        if ((*b & menu) && (down & (lb | rb))) { dir = (down & rb) ? 1 : -1; g->mode = 1; }
+    } else if (!(*b & (menu | lb | rb))) {
         g->mode = 0;
-    } else if ((*b & view) && (down & (lb | rb))) {
+    } else if ((*b & menu) && (down & (lb | rb))) {
         dir = (down & rb) ? 1 : -1;
     }
-    if (g->mode) *b &= ~(view | lb | rb);       /* the chord is ours, not the game's */
+    if (g->mode) *b &= ~(menu | lb | rb);       /* the chord is ours, not the game's */
     return dir;
 }
 

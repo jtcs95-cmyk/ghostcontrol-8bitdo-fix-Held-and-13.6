@@ -375,7 +375,7 @@ static int pad_create(struct slot *s) {
     int kfd = klog_open(s);
     if (kfd < 0) {
         gc_log("kernel log unavailable (errno %d): no pad created", errno);
-        notify((int)(s - g_slots) + 1, "Could not connect, retrying in 10 s\n%s", type_line(s));
+        notify((int)(s - g_slots) + 1, "%s\nCould not connect, retrying in 10 s", type_line(s));
         return -1;
     }
     klog_read(s, kfd, 2000, 0, 300);
@@ -388,7 +388,7 @@ static int pad_create(struct slot *s) {
         s->lost = 1;
         gc_log("%s: pad created (0x%08x) but id never arrived after %ld ms: restart needed",
                s->path, (unsigned)ret, now_ms() - t0);
-        notify(0, "Connection failed. Restart GhostControl\n%s", type_line(s));
+        notify(0, "%s\nConnection failed. Restart GhostControl", type_line(s));
         return -1;
     }
     /* If the controller was unplugged, switched mode, or we are stopping/sleeping while
@@ -422,7 +422,7 @@ static void pad_delete(struct slot *s, const char *toast) {
     gc_log("%s: pad deleted (0x%08x)", s->path, (unsigned)r);
     s->pad = -1;
     if (toast && !g_stop && !g_sleeping)
-        notify((int)(s - g_slots) + 1, "%s\n%s", toast, type_line(s));
+        notify((int)(s - g_slots) + 1, "%s\n%s", type_line(s), toast);
 }
 
 static void pad_drop(struct slot *s, const char *toast) {
@@ -528,7 +528,7 @@ static void cycle_profile(struct slot *s, int dir) {
     for (int i = 0; i < n; i++) if (strcmp(names[i], s->profile) == 0) cur = i;
     use_profile(s, names[(cur + dir + n) % n]);
     store_ctrl(s);
-    notify((int)(s - g_slots) + 1, "Profile: %s\n%s", s->profile, type_line(s));
+    notify((int)(s - g_slots) + 1, "%s\nProfile: %s", type_line(s), s->profile);
 }
 
 static void inject(struct slot *s, long now) {
@@ -910,12 +910,12 @@ static int parse_hid(struct slot *s, uint32_t len, long now) {
 }
 
 static const struct pad_ops g_ops[] = {
-    { "Xbox controller",      NULL,        NULL,         GI_BIT(GI_XBOX),                 0, 0,  0 },
-    { "8BitDo (Switch mode)", open_switch, parse_switch, GI_BIT(GI_XBOX),                 1, 64, 0 },
-    { "Xbox controller",      open_gip,    parse_gip,    GI_BIT(GI_XBOX),                 0, 0,  0 },
-    { "DualShock 4",          open_ds4,    parse_ds4,    GI_BIT(GI_XBOX),                 0, 0,  0 },
-    { "XInput controller",    open_xinput, parse_xinput, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS },
-    { "HID controller",       open_hid,    parse_hid,    0,                               1, 0,  0 },
+    { "Controller", NULL,        NULL,         GI_BIT(GI_XBOX),                 0, 0,  0 },
+    { "Switch",     open_switch, parse_switch, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 1, 64, 0 },
+    { "Xbox (GIP)", open_gip,    parse_gip,    GI_BIT(GI_XBOX),                 0, 0,  0 },
+    { "DS4",        open_ds4,    parse_ds4,    GI_BIT(GI_XBOX),                 0, 0,  0 },
+    { "XInput",     open_xinput, parse_xinput, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS },
+    { "HID",        open_hid,    parse_hid,    0,                               1, 0,  0 },
 };
 
 static const struct pad_ops *ops_of(unsigned kind) {
@@ -923,13 +923,9 @@ static const struct pad_ops *ops_of(unsigned kind) {
 }
 
 static const char *type_line(const struct slot *s) {
-    static char buf[80];
+    static char buf[64];
     const struct pad_ops *ops = ops_of(s->id.kind);
-    if (s->id.kind == GC_KIND_HID)
-        snprintf(buf, sizeof buf, "%s \xc2\xb7 %04x:%04x \xc2\xb7 map from descriptor",
-                 ops->name, s->id.vid, s->id.pid);
-    else
-        snprintf(buf, sizeof buf, "%s \xc2\xb7 %04x:%04x", ops->name, s->id.vid, s->id.pid);
+    snprintf(buf, sizeof buf, "%s \xc2\xb7 %04x:%04x", ops->name, s->id.vid, s->id.pid);
     return buf;
 }
 
@@ -1293,7 +1289,7 @@ static void maybe_create_pad(struct slot *s, long now) {
     long after = now_ms();
     s->swallow_guide = pad_swallow_guide(s->in.buttons);
     s->last_rx = after;
-    notify((int)(s - g_slots) + 1, "Connected\n%s", type_line(s));
+    notify((int)(s - g_slots) + 1, "%s\nConnected", type_line(s));
 }
 
 #ifdef GC_TESTER_LOG
@@ -1401,7 +1397,7 @@ static int slot_poll(struct slot *s, long now) {
     }
     if (s->announce_at && now >= s->announce_at) {
         s->announce_at = 0;
-        notify((int)(s - g_slots) + 1, "Press Xbox to connect\n%s", type_line(s));
+        notify((int)(s - g_slots) + 1, "%s\nPress Xbox to connect", type_line(s));
     }
     int n = slot_read(s);
     if (n < 0) {

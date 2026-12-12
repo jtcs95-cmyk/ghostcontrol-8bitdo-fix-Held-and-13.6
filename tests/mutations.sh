@@ -36,8 +36,10 @@ PY
 
 echo "mutation / test that caught it"
 run_case "A lost (GI_A = 0 taken as unmapped)"        src/hid_pad.c \
-    'int gi = hid_map_gi(pad->map, usage);' \
-    'int gi = pad->map[usage] ? (int)pad->map[usage] : -1;'
+    '} else if (f->usage_page == 0x09) {
+                int gi = hid_map_gi(pad->map, usage);' \
+    '} else if (f->usage_page == 0x09) {
+                int gi = pad->map[usage] ? (int)pad->map[usage] : -1;'
 run_case "unused usage shown in hid_map_text"         src/hid_pad.c \
     'if (pad->map[u] == HID_MAP_NONE) continue;' 'if (0) continue;'
 run_case "axis field uses usage+k instead of list"    src/hid_pad.c \
@@ -51,10 +53,12 @@ run_case "triggers swapped (C4/C5)"                   src/hid_pad.c \
 run_case "Output item shifts Input bit offset"        src/hid_pad.c \
     '} else if (tag == 0x8) {        /* Input (Output/Feature have separate bit spaces) */' \
     '} else if (tag == 0x8 || tag == 0x9) {'
-run_case "HID with Guide wakes on any button"         src/hid_pad.c \
-    'if (hid_map_gi(pad->map, usage) == GI_XBOX)
-                return GI_BIT(GI_XBOX);' \
-    'if (0) return GI_BIT(GI_XBOX);'
+run_case "HID with Guide/Menu wakes on any button"    src/hid_pad.c \
+    'if (gi == GI_XBOX || gi == GI_MENU) mask |= GI_BIT(gi);' \
+    'if (0 && gi) mask |= GI_BIT(gi);'
+run_case "profile combo uses View (collides 8BitDo)"  src/mapper.c \
+    'const uint32_t menu = GI_BIT(GI_MENU), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);' \
+    'const uint32_t menu = GI_BIT(GI_VIEW), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);'
 run_case "cache skips detach before read"             src/hid_cache.c \
     'if (detach) detach(fd, iface, ctx);' '(void)detach;'
 run_case "cache ignores mtime invalidation"           src/hid_cache.c \
