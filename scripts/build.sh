@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Build one payload in an isolated /tmp copy from committed HEAD inside
-# ps5upload-payload-build:latest.
+# Build one payload in an isolated /tmp copy from committed HEAD inside a Docker
+# image with PS5 Payload SDK (override image via GC_BUILD_IMAGE).
 #
-#   scripts/build.sh [version-tag] [dest.elf] [--tester]
+#   GC_BUILD_IMAGE=<image> scripts/build.sh [version-tag] [dest.elf] [--tester]
 #   scripts/build.sh v0.7-test /path/to/GC_v0.7-test_8bitdo.elf --tester
 set -eu
 
+image="${GC_BUILD_IMAGE:-ps5-payload-sdk:latest}"
 tag="${1:-v0.7-test}"
 dest="${2:-}"
 tester=""
@@ -23,7 +24,7 @@ git -C "$root" archive HEAD | tar -x -C "$tmp"
 
 docker run --rm -u "$(id -u):$(id -g)" -v "$tmp:/src" -w /src \
     -e PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk \
-    ps5upload-payload-build:latest \
+    "$image" \
     make "GC_VERSION=${banner}" $tester > "$tmp/build.log" 2>&1 || {
         echo "build failed:" >&2
         cat "$tmp/build.log" >&2

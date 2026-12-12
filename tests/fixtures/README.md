@@ -1,17 +1,28 @@
-# Descriptors from real devices
+8bitdo-dinput-145.bin
+=====================
 
-One file per device and interface, exactly as the payload dumped it on the console:
-`%04x-%04x-iface%u.bin` (the payload writes these to `/data/ghostpad/descs/`, first answer
-wins, never overwritten).
+Where it came from
+------------------
+Device:      8BitDo USB Adapter 2 (2.4 GHz/Bluetooth adapter for Xbox/Switch pads)
+Adapter mode: D-input (shows on USB as a DualShock 4-compatible HID gamepad)
+VID:PID:     2dc8:3105
+Interface:   0
+Descriptor:  HID report descriptor, 145 bytes, as the device answered it
+Endpoint:    GET_DESCRIPTOR(Report), wValue 0x2200, wIndex 0, one control transfer on EP0
+Captured:    2026-12-11, from a live PS5 (firmware 12.60) with the console's own
+             USB HID driver still attached to the interface
 
-| file | device |
-|---|---|
-| `2dc8-3105-iface0.bin` | 8BitDo adapter, D-input mode — 145 bytes, gamepad(0x05) |
-| `057e-2009-iface0.bin` | 8BitDo adapter, Switch mode — 203 bytes, gamepad(0x04) |
-| `2dc8-3106-iface1.bin` | 8BitDo adapter, X mode — 166 bytes, keyboard + consumer + mouse |
-| `2dc8-3107-iface0.bin` | 8BitDo adapter, DualShock 4 mode — 37 bytes, vendor page 0x8C |
-| `2dc8-3107-iface0-short.bin` | the two-byte `00 00` answer — not a descriptor at all |
+Integrity
+---------
+Size:     145 bytes
+sha256:   5d3268e014c0f50cda57cca30863a71d9c15c309b2b69118817fd8875e55f8c2
+First 8:  05 01 09 05 a1 01 85 01   (Generic Desktop / Game Pad, Application collection)
+Last byte: c0                        (End Collection)
 
-A test that uses a fixture must still compile and pass when the file is absent (the
-descriptor is then skipped and the test says so), because the fixtures come from a console
-and not from the repository.
+Notes for the parser
+--------------------
+- Usage page 0x01, usage 0x05 (Game Pad), report id 1 for the main report.
+- Interface 1 answered byte-for-byte the same 145 bytes (the adapter ignores wIndex),
+  so only interface 0 is kept here.
+- Not the same bytes as the `09 00 05 01 ...` answer the payload logged while its DS4
+  trial held the same node: that answer was mangled, this one parses as gamepad(0x05).
