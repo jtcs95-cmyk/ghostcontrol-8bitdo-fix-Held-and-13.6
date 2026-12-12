@@ -56,7 +56,6 @@
 #define DATA_DIR  "/data/ghostpad"
 #define LOG_PATH  DATA_DIR "/ghostcontrol-8bitdo.log"
 #define LOG_MAX   (1024 * 1024)
-#define IDLE_RELEASE_MS 60000
 #define LOCK_PATH DATA_DIR "/gc_main.pid"
 #define STOP_PATH DATA_DIR "/stop"
 #define PROFILES_DIR DATA_DIR "/profiles"
@@ -748,7 +747,6 @@ struct pad_ops {
     uint32_t make_mask;
     int reopen_after_claim;
     uint16_t fixed_packet;
-    long idle_release_ms;
 };
 
 static int open_switch(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
@@ -947,12 +945,12 @@ static int parse_hid(struct slot *s, uint32_t len, long now) {
 }
 
 static const struct pad_ops g_ops[] = {
-    { "Controller", NULL,        NULL,         GI_BIT(GI_XBOX),                 0, 0,  0 },
-    { "Switch",     open_switch, parse_switch, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 1, 64, 0 },
-    { "Xbox (GIP)", open_gip,    parse_gip,    GI_BIT(GI_XBOX),                 0, 0,  0 },
-    { "DS4",        open_ds4,    parse_ds4,    GI_BIT(GI_XBOX),                 0, 0,  0 },
-    { "XInput",     open_xinput, parse_xinput, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0, IDLE_RELEASE_MS },
-    { "HID",        open_hid,    parse_hid,    0xffffffffu,                     1, 0,  0 },
+    { "Controller", NULL,        NULL,         GI_BIT(GI_XBOX),                 0, 0 },
+    { "Switch",     open_switch, parse_switch, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 1, 64 },
+    { "Xbox (GIP)", open_gip,    parse_gip,    GI_BIT(GI_XBOX),                 0, 0 },
+    { "DS4",        open_ds4,    parse_ds4,    GI_BIT(GI_XBOX),                 0, 0 },
+    { "XInput",     open_xinput, parse_xinput, GI_BIT(GI_XBOX) | GI_BIT(GI_MENU), 0, 0 },
+    { "HID",        open_hid,    parse_hid,    0xffffffffu,                     1, 0 },
 };
 
 static const struct pad_ops *ops_of(unsigned kind) {
@@ -1452,12 +1450,6 @@ static int slot_poll(struct slot *s, long now) {
 #ifdef GC_TESTER_LOG
     tester_tick_5s(s, now);
 #endif
-    if (ops_of(s->id.kind)->idle_release_ms && s->pad >= 0 &&
-        now - s->last_rx > ops_of(s->id.kind)->idle_release_ms) {
-        pad_drop(s, NULL);
-        gc_log("%s: %s: idle %ld s, pad released", s->path,
-               kind_tag(s->id.kind), ops_of(s->id.kind)->idle_release_ms / 1000);
-    }
     if (pad_silence_closes(s->id.kind) && now - s->last_rx > PAD_SILENCE_CLOSE_MS) {
         slot_close(s, "no reports for 5 s", "Lost signal, reconnecting");
         return 0;
