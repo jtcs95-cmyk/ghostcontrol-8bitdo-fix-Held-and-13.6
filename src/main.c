@@ -530,15 +530,42 @@ static void cycle_profile(struct slot *s, int dir) {
     notify((int)(s - g_slots) + 1, "%s\nProfile: %s", type_line(s), s->profile);
 }
 
+static long g_capture_until;
+static int g_capture_release;
+
+void gc_capture(int on) {
+    if (on) {
+        g_capture_until = now_ms() + 4000;
+        g_capture_release = 1;
+    } else {
+        g_capture_until = 0;
+    }
+}
+
 static void inject(struct slot *s, long now) {
     ScePadData p;
     struct gc_input in = s->in;
+    if (g_capture_until && now >= g_capture_until) g_capture_until = 0;
+    if (g_capture_until) {
+        g_capture_release = 1;
+        memset(&in, 0, sizeof in);
+        in.lx = in.ly = in.rx = in.ry = 128;
+    } else if (g_capture_release) {
+        if (in.buttons || in.lt > 20 || in.rt > 20) {
+            memset(&in, 0, sizeof in);
+            in.lx = in.ly = in.rx = in.ry = 128;
+        } else {
+            g_capture_release = 0;
+        }
+    }
     if (s->swallow_guide) {
         if (in.buttons & GI_BIT(GI_XBOX)) in.buttons &= ~GI_BIT(GI_XBOX);
         else s->swallow_guide = 0;
     }
-    int dir = mapper_profile_combo(&s->guide, &in.buttons, now);
-    if (dir) cycle_profile(s, dir);
+    if (!g_capture_until && !g_capture_release) {
+        int dir = mapper_profile_combo(&s->guide, &in.buttons, now);
+        if (dir) cycle_profile(s, dir);
+    }
     mapper_apply(&s->map, &in, &s->combo, now, &p);
     scePadVirtualDeviceInsertData(s->pad, &p);
     s->last_inject = now;

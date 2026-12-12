@@ -431,8 +431,10 @@ function openPicker(o) {
   var close = function () {
     if (!picker) return;
     picker = null;
+    post("/capture?on=0").catch(function () {});
     if (veil.parentNode) document.body.removeChild(veil);
   };
+  post("/capture?on=1").catch(function () {});
   var curB = liveState ? liveState.buttons : 0, curLt = liveState ? liveState.lt : 0, curRt = liveState ? liveState.rt : 0;
   picker = {
     out: o,
@@ -565,7 +567,7 @@ function tab(which) {
 /* ── live status ── */
 function reloadNow() { clearTimeout(poll.t); poll.key = ""; poll(); }
 function poll() {
-  fetch("/status").then(function (r) { return r.json(); }).then(function (s) {
+  fetch("/status" + (picker ? "?cap=1" : "")).then(function (r) { return r.json(); }).then(function (s) {
     $("live").className = "live on"; $("ver").textContent = s.version;
     var key = JSON.stringify([s.profiles, s.controllers.map(function (c) { return [c.slot, c.id, c.profile, c.pad, c.nintendo]; })]);
     if (key != poll.key) {

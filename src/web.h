@@ -29,6 +29,9 @@ int gc_controller_set(int slot, const char *id, const char *profile, int nintend
  * of this one's (at most cap / 2 bytes each). Returns the length. */
 size_t gc_log_snapshot(char *buf, size_t cap);
 
+/* Asks the main loop to suppress virtual pad output while binding a button. */
+void gc_capture(int on);
+
 /* Asks the main loop to release the controllers and exit. */
 void gc_stop(void);
 

@@ -139,14 +139,16 @@ static void serve(int c) {
     param(query, "to", to, sizeof(to));
     param(query, "profile", profile, sizeof(profile));
     param(query, "labels", labels, sizeof(labels));
-    char slot_s[8];
+    char slot_s[8], cap_s[8];
     param(query, "slot", slot_s, sizeof(slot_s));
+    param(query, "cap", cap_s, sizeof(cap_s));
     int slot = atoi(slot_s);
 
     struct gc_profile p;
     if (!post && strcmp(path, "/") == 0) {
         respond(c, 200, "text/html; charset=utf-8", web_index_html, web_index_html_size);
     } else if (!post && strcmp(path, "/status") == 0) {
+        if (cap_s[0] == '1') gc_capture(1);
         size_t len = gc_status_json(out, sizeof(out));
         respond(c, 200, "application/json", out, len);
     } else if (!post && strcmp(path, "/profile") == 0) {
@@ -182,6 +184,11 @@ static void serve(int c) {
     } else if (!post && strcmp(path, "/log") == 0) {
         static char log[64 * 1024];   /* small enough to send in a few ms */
         respond(c, 200, "text/plain; charset=utf-8", log, gc_log_snapshot(log, sizeof(log)));
+    } else if (post && strcmp(path, "/capture") == 0) {
+        char on_s[8];
+        param(query, "on", on_s, sizeof(on_s));
+        gc_capture(atoi(on_s) != 0);
+        respond(c, 200, "text/plain", "ok", 2);
     } else if (post && strcmp(path, "/kill") == 0) {
         respond(c, 200, "text/plain", "stopping", 8);
         gc_stop();
