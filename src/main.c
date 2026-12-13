@@ -755,7 +755,7 @@ static int slot_read(struct slot *s) {
         s->stop_at = 0;
         s->in_pending = 1;
     }
-    int spins = 2;
+    int spins = 4;
     while (spins-- > 0) {
         int done = s->in_done;
         if (!done) {
@@ -766,6 +766,7 @@ static int slot_read(struct slot *s) {
             } else if (errno == EINTR) {
                 if (g_debug)
                     gc_log("%s: %s: read complete EINTR, retrying", s->path, kind_tag(s->id.kind));
+                return 0;
             } else if (errno != EBUSY && errno != ETIMEDOUT && errno != EAGAIN && errno != EWOULDBLOCK) {
                 if (g_debug)
                     gc_log("%s: %s: read complete failed (errno %d)", s->path, kind_tag(s->id.kind), errno);
@@ -781,13 +782,31 @@ static int slot_read(struct slot *s) {
                        s->path, kind_tag(s->id.kind), (int)ep->status, s->errors + 1);
             return ++s->errors >= 100 ? -2 : 0;
         }
-        struct timeval wait = { 0, READ_WAIT_MS * 1000 };
-        fd_set rset, wset;
-        FD_ZERO(&rset); FD_ZERO(&wset);
-        FD_SET(s->fd, &rset); FD_SET(s->fd, &wset);
-        select(s->fd + 1, &rset, &wset, NULL, &wait);
+        return 0;
     }
     return 0;
+}
+
+/* Wait once across all armed controller endpoints so a quiet pad (e.g. GIP)
+ * never stalls a fast streaming pad (e.g. 500 Hz XInput). */
+static void wait_slots(int timeout_ms) {
+    fd_set rset, wset;
+    int maxfd = -1;
+    FD_ZERO(&rset);
+    FD_ZERO(&wset);
+    for (int i = 0; i < MAX_SLOTS; i++) {
+        if (g_slots[i].used && g_slots[i].fd >= 0 && g_slots[i].in_pending) {
+            FD_SET(g_slots[i].fd, &rset);
+            FD_SET(g_slots[i].fd, &wset);
+            if (g_slots[i].fd > maxfd) maxfd = g_slots[i].fd;
+        }
+    }
+    if (maxfd < 0) {
+        usleep((useconds_t)timeout_ms * 1000);
+        return;
+    }
+    struct timeval wait = { 0, timeout_ms * 1000 };
+    select(maxfd + 1, &rset, &wset, NULL, &wait);
 }
 
 /* ── Protocol ops table ───────────────────────────────────────────────── */
@@ -1365,7 +1384,8 @@ static void scan(void) {
 /* ── Report handling & slot poll ──────────────────────────────────────── */
 static int dialog_may_be_open(long now) {
     for (int i = 0; i < MAX_SLOTS; i++)
-        if (g_slots[i].used && pad_dialog_open(g_slots[i].pad, g_slots[i].made_at, now))
+        if (g_slots[i].used &&
+            pad_dialog_open(g_slots[i].pad, g_slots[i].user, g_slots[i].made_at, now))
             return 1;
     return 0;
 }
@@ -1742,7 +1762,7 @@ int main(void) {
             last_stop_check = now;
             if (access(STOP_PATH, F_OK) == 0) g_stop = 1;
         }
-        if (!got) usleep(1000);
+        if (!got && !g_stop) wait_slots(READ_WAIT_MS);
     }
 
     for (int i = 0; i < MAX_SLOTS; i++)

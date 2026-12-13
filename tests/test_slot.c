@@ -89,10 +89,12 @@ static void scenario_signout_and_turnoff_wait_release(void) {
 
 static void scenario_dialog_and_block_reasons(void) {
     int clear = 0;
-    CHECK_EQ(pad_dialog_open(0x1234, 1000, 1000 + PAD_DIALOG_MS - 1), 1);
-    CHECK_EQ(pad_dialog_open(0x1234, 1000, 1000 + PAD_DIALOG_MS), 0);
-    CHECK_EQ(pad_dialog_open(-1, 1000, 2000), 0);
-    CHECK_EQ(pad_dialog_open(0x1234, 0, 2000), 0);
+    CHECK_EQ(pad_dialog_open(0x1234, -1, 1000, 1000 + PAD_DIALOG_MS - 1), 1);
+    CHECK_EQ(pad_dialog_open(0x1234, -1, 1000, 1000 + PAD_DIALOG_MS), 0);
+    /* Once the console assigns a user to the pad, the picker dialog is already closed. */
+    CHECK_EQ(pad_dialog_open(0x1234, 0x10000001, 1000, 3000), 0);
+    CHECK_EQ(pad_dialog_open(-1, -1, 1000, 2000), 0);
+    CHECK_EQ(pad_dialog_open(0x1234, -1, 0, 2000), 0);
 
     CHECK_STR(pad_block_reason(1, GI_BIT(GI_XBOX), MASK_XBOX, 0, 0, 100, 0, 0, &clear), "wait_release");
     CHECK_STR(pad_block_reason(0, GI_BIT(GI_A),    MASK_XBOX, 0, 0, 100, 0, 0, &clear), "no button");

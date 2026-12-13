@@ -13,7 +13,7 @@ cflags="-O1 -Wall -Wextra -I $root/src -I $here/shim -DGC_TEST_DIR=\"$here\""
 
 mkdir -p "$build"
 
-names="test_xinput test_ds4 test_guard test_mapper test_hid test_slot test_cache"
+names="test_xinput test_ds4 test_guard test_mapper test_hid test_slot test_cache test_multi"
 declare -a failed=() passed=()
 
 for t in $names; do
@@ -26,6 +26,7 @@ for t in $names; do
         test_mapper) extra="$root/src/mapper.c"; extra="$extra -lm" ;;
         test_hid)    extra="$root/src/hid_pad.c $root/src/pad_maps.c" ;;
         test_cache)  extra="$root/src/hid_pad.c $root/src/pad_maps.c $root/src/hid_cache.c" ;;
+        test_multi)  extra="$root/src/xinput_pad.c $root/src/ds4_pad.c $root/src/hid_pad.c $root/src/pad_maps.c $root/src/mapper.c -lm" ;;
     esac
     # shellcheck disable=SC2086
     if ! $cc $cflags -o "$out" "$src" $extra 2> "$build/$t.build.log"; then

@@ -15,8 +15,8 @@
 #define NODE_BACKOFF_FAILS   3
 #define NODE_BACKOFF_MS      15000
 
-static inline int pad_dialog_open(int pad, long made_at, long now) {
-    if (pad < 0 || made_at <= 0) return 0;
+static inline int pad_dialog_open(int pad, int32_t user, long made_at, long now) {
+    if (pad < 0 || user != -1 || made_at <= 0) return 0;
     return now - made_at < PAD_DIALOG_MS;
 }
 
