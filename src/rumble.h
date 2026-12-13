@@ -33,11 +33,11 @@ size_t rumble_encode(unsigned kind, uint16_t vid, uint16_t pid,
 /* 1 when a rumble packet should be sent now (on change, immediate zero, or keepalive). */
 int rumble_should_send(const struct rumble_state *st, uint8_t large, uint8_t small, long now);
 
-/* Scale a 0..255 motor level by a 0..100% user intensity setting. */
+/* Scale a 0..255 motor level by a 0..200% user intensity setting (clamped to 255). */
 static inline uint8_t rumble_scale(uint8_t val, uint8_t pct) {
     if (pct == 0 || val == 0) return 0;
-    if (pct >= 100) return val;
-    return (uint8_t)(((unsigned)val * pct + 50u) / 100u);
+    unsigned scaled = ((unsigned)val * pct + 50u) / 100u;
+    return scaled > 255u ? 255u : (uint8_t)scaled;
 }
 
 /* Update state after attempting to send a rumble packet (ok == 1 on success). */

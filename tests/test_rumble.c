@@ -49,10 +49,12 @@ static void test_encoders(void) {
     /* Generic HID without known rumble report returns 0 */
     CHECK_EQ(rumble_encode(GC_KIND_HID, 0x1234, 0x5678, 180, 75, 0, pkt), 0);
 
-    /* Per-motor intensity scaling (0..100%) */
+    /* Per-motor intensity scaling (0..200%, clamped to 255) */
     CHECK_EQ(rumble_scale(200, 0), 0);
     CHECK_EQ(rumble_scale(200, 50), 100);
     CHECK_EQ(rumble_scale(200, 100), 200);
+    CHECK_EQ(rumble_scale(80, 200), 160);
+    CHECK_EQ(rumble_scale(200, 200), 255);
     CHECK_EQ(rumble_scale(255, 100), 255);
 }
 

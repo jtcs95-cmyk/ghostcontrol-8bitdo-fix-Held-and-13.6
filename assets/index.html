@@ -273,8 +273,8 @@ var SWITCHES = [["touch_combo", "View + Menu = touchpad", "Press both together f
 var STEPS = [["deadzone_left", "Left stick dead zone", "Ignore small movements around the centre", 0, 50, 1],
   ["deadzone_right", "Right stick dead zone", "", 0, 50, 1],
   ["trigger_threshold", "LT / RT press point", "How far a trigger goes before L2 / R2 counts as pressed", 1, 99, 1],
-  ["rumble_large", "Left motor (large rumble)", "Heavy / low vibration strength (0% = off)", 0, 100, 5],
-  ["rumble_small", "Right motor (small rumble)", "Light / high vibration strength (0% = off)", 0, 100, 5]];
+  ["rumble_large", "Left motor (large rumble)", "Heavy / low vibration strength (0% = off, 100% = game, 200% = boost)", 0, 200, 10],
+  ["rumble_small", "Right motor (small rumble)", "Light / high vibration strength (0% = off, 100% = game, 200% = boost)", 0, 200, 10]];
 var DEFAULT = "Default";
 var m = {}, saved = {}, ctl = null, ctls = [], profiles = [DEFAULT], loaded = null, menuOpen = false, armed = 0, leaveAsked = 0;
 var picker = null, tester = null, liveState = null, allowExit = false, circleHoldAt = 0, exitSent = false;

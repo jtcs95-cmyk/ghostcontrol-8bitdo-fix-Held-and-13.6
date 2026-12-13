@@ -152,8 +152,8 @@ static uint8_t *opt_ptr(struct gc_profile *p, int i, int *lo, int *hi) {
     case 2: case 3: case 4: case 5: return &p->invert[i - 2];
     case 6: case 7: *hi = 50; return &p->deadzone[i - 6];
     case 8: *lo = 1; *hi = 99; return &p->trigger_threshold;
-    case 9: *hi = 100; return &p->rumble_large;
-    default: *hi = 100; return &p->rumble_small;
+    case 9: *hi = 200; return &p->rumble_large;
+    default: *hi = 200; return &p->rumble_small;
     }
 }
 
