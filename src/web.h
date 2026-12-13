@@ -35,8 +35,9 @@ void gc_capture(int on);
 /* Enables or disables runtime verbose diagnostic logging. */
 void gc_set_debug(int on);
 
-/* Triggers a timed rumble pulse on the selected controller (ms == 0 stops it). */
-int gc_rumble_test(int slot, const char *id, uint8_t large, uint8_t small, int ms);
+/* Triggers a timed rumble pulse on the selected controller (ms == 0 stops it).
+ * raw == 1 uses large/small as already scaled; raw == 0 applies the slot profile. */
+int gc_rumble_test(int slot, const char *id, uint8_t large, uint8_t small, int ms, int raw);
 
 /* Asks the main loop to release the controllers and exit. */
 void gc_stop(void);

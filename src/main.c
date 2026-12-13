@@ -737,8 +737,10 @@ static void rumble_tick(struct slot *s, long now) {
     uint8_t large = s->rumble.last_large, small = s->rumble.last_small;
     if (s->rumble.test_until) {
         if (now < s->rumble.test_until) {
-            large = rumble_scale(s->rumble.test_large, s->map.rumble_large);
-            small = rumble_scale(s->rumble.test_small, s->map.rumble_small);
+            large = s->rumble.test_raw ? s->rumble.test_large
+                                       : rumble_scale(s->rumble.test_large, s->map.rumble_large);
+            small = s->rumble.test_raw ? s->rumble.test_small
+                                       : rumble_scale(s->rumble.test_small, s->map.rumble_small);
         } else {
             s->rumble.test_until = 0;
             large = 0;
@@ -1654,7 +1656,7 @@ static struct slot *slot_by(int slot, const char *id) {
     return s->used && strcmp(s->ident, id) == 0 ? s : NULL;
 }
 
-int gc_rumble_test(int slot, const char *id, uint8_t large, uint8_t small, int ms) {
+int gc_rumble_test(int slot, const char *id, uint8_t large, uint8_t small, int ms, int raw) {
     struct slot *s = slot_by(slot, id);
     if (!s) return -1;
     if (ms <= 0 || (!large && !small)) {
@@ -1665,6 +1667,7 @@ int gc_rumble_test(int slot, const char *id, uint8_t large, uint8_t small, int m
     s->rumble.err_streak = 0;
     s->rumble.test_large = large;
     s->rumble.test_small = small;
+    s->rumble.test_raw = raw ? 1 : 0;
     s->rumble.test_until = now_ms() + ms;
     return 0;
 }

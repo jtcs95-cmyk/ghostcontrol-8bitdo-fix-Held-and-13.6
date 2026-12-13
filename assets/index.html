@@ -585,7 +585,16 @@ function renderSettings() {
     var row = el("div", "set", '<div><div class="t">' + s[1] + "</div>" + (s[2] ? '<div class="d">' + s[2] + "</div>" : "") + "</div>");
     var st = el("div", "step"), minus = el("button", "", "−"), plus = el("button", "", "+"), out = el("output", "", (m[s[0]] != null ? m[s[0]] : 0) + "%");
     var step = s[5] || 1;
-    var add = function (d) { m[s[0]] = String(Math.min(s[4], Math.max(s[3], (+m[s[0]] || 0) + d))); out.textContent = m[s[0]] + "%"; refreshBar(); };
+    var add = function (d) {
+      m[s[0]] = String(Math.min(s[4], Math.max(s[3], (+m[s[0]] || 0) + d)));
+      out.textContent = m[s[0]] + "%";
+      refreshBar();
+      if (ctl && (s[0] == "rumble_large" || s[0] == "rumble_small")) {
+        var v = +m[s[0]] || 0;
+        var mode = s[0] == "rumble_large" ? "L" : "R";
+        post("/rumble?" + q() + "&mode=" + (v ? mode : "0") + "&pct=" + v + "&ms=180").catch(function () {});
+      }
+    };
     minus.onclick = function () { add(-step); }; plus.onclick = function () { add(step); };
     st.appendChild(minus); st.appendChild(out); st.appendChild(plus); row.appendChild(st); o.appendChild(row);
   });
@@ -765,23 +774,27 @@ function openRumbleTest() {
     if (ctl) post("/rumble?" + q() + "&mode=0").catch(function () {});
     if (veil.parentNode) document.body.removeChild(veil);
   };
+  var pctOf = function (mode) {
+    var v = mode == "L" ? m.rumble_large : m.rumble_small;
+    return v != null ? "&pct=" + (+v || 0) : "";
+  };
   var fire = function (mode, btn, text) {
     clearT();
     btn.classList.add("hot");
     $("rStat").textContent = text;
-    post("/rumble?" + q() + "&mode=" + mode).catch(gone);
+    post("/rumble?" + q() + "&mode=" + mode + pctOf(mode)).catch(gone);
     timers.push(setTimeout(function () { btn.classList.remove("hot"); $("rStat").textContent = "Done. Click a motor or Run again."; }, 1000));
   };
   var runSeq = function () {
     clearT();
     mL.classList.add("hot");
     $("rStat").textContent = "Left side · Large motor (1 s)…";
-    post("/rumble?" + q() + "&mode=L").catch(gone);
+    post("/rumble?" + q() + "&mode=L" + pctOf("L")).catch(gone);
     timers.push(setTimeout(function () { mL.classList.remove("hot"); $("rStat").textContent = "Switching to right motor…"; }, 1000));
     timers.push(setTimeout(function () {
       mR.classList.add("hot");
       $("rStat").textContent = "Right side · Small motor (1 s)…";
-      post("/rumble?" + q() + "&mode=R").catch(gone);
+      post("/rumble?" + q() + "&mode=R" + pctOf("R")).catch(gone);
     }, 1150));
     timers.push(setTimeout(function () {
       mR.classList.remove("hot");

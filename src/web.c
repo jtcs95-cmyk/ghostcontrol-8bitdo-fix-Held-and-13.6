@@ -195,14 +195,28 @@ static void serve(int c) {
         gc_set_debug(atoi(on_s) != 0);
         respond(c, 200, "text/plain", "ok", 2);
     } else if (post && strcmp(path, "/rumble") == 0) {
-        char mode[8];
+        char mode[8], pct_s[8], ms_s[8];
         param(query, "mode", mode, sizeof(mode));
-        uint8_t l = 180, sm = 180;
-        int ms = 1000;
-        if (mode[0] == 'L') { l = 200; sm = 0; }
-        else if (mode[0] == 'R') { l = 0; sm = 200; }
+        param(query, "pct", pct_s, sizeof(pct_s));
+        param(query, "ms", ms_s, sizeof(ms_s));
+        int pct = pct_s[0] ? atoi(pct_s) : -1;
+        if (pct > 200) pct = 200;
+        int ms = ms_s[0] ? atoi(ms_s) : 1000;
+        if (ms < 0) ms = 0;
+        if (ms > 1500) ms = 1500;
+        uint8_t base = 128;
+        uint8_t l = base, sm = base;
+        if (mode[0] == 'L') { l = base; sm = 0; }
+        else if (mode[0] == 'R') { l = 0; sm = base; }
         else if (mode[0] == '0') { l = 0; sm = 0; ms = 0; }
-        if (gc_rumble_test(slot, id, l, sm, ms) != 0) respond(c, 409, "text/plain", "controller changed", 18);
+        if (pct >= 0) {
+            unsigned sl = ((unsigned)l * (unsigned)pct + 50u) / 100u;
+            unsigned ss = ((unsigned)sm * (unsigned)pct + 50u) / 100u;
+            l = sl > 255u ? 255u : (uint8_t)sl;
+            sm = ss > 255u ? 255u : (uint8_t)ss;
+        }
+        if (gc_rumble_test(slot, id, l, sm, ms, pct >= 0) != 0)
+            respond(c, 409, "text/plain", "controller changed", 18);
         else respond(c, 200, "text/plain", "ok", 2);
     } else if (post && strcmp(path, "/kill") == 0) {
         respond(c, 200, "text/plain", "stopping", 8);
