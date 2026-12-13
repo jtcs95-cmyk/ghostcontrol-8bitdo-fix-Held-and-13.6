@@ -31,6 +31,24 @@ static const struct pad_map g_maps[] = {
     { 0x045e, 0x0b4f, "Xbox Nano (Bluetooth)",    PAD_LAYOUT_ANDROID_HID },
     { 0x2dc8, 0x3105, "8BitDo adapter (D-input)", PAD_LAYOUT_ANDROID_HID },
     { 0x3537, 0x1082, "GameSir G7 SE",            PAD_LAYOUT_ANDROID_HID },
+    { 0x18d1, 0x9400, "Google Stadia Controller", {
+        HID_MAP_NONE,   /* 0 */
+        GI_A,           /* 1  A */
+        GI_B,           /* 2  B */
+        GI_X,           /* 3  X */
+        GI_Y,           /* 4  Y */
+        GI_LB,          /* 5  L1 */
+        GI_RB,          /* 6  R1 */
+        GI_VIEW,        /* 7  Options (...) */
+        GI_MENU,        /* 8  Menu (hamburger) */
+        GI_XBOX,        /* 9  Stadia Home */
+        GI_LS,          /* 10 L3 */
+        GI_RS,          /* 11 R3 */
+        HID_MAP_NONE,   /* 12 digital RT (owned by analog RT axis) */
+        HID_MAP_NONE,   /* 13 digital LT (owned by analog LT axis) */
+        GI_SHARE,       /* 14 Capture */
+        HID_MAP_NONE    /* 15 Google Assistant */
+    }},
 };
 
 const struct pad_map *pad_map_find(uint16_t vid, uint16_t pid) {

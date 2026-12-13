@@ -147,6 +147,31 @@ static void scenario_node_backoff_and_mode_switch(void) {
     CHECK_EQ(node_failed_again(99), NODE_BACKOFF_FAILS);
 }
 
+static void scenario_rate_meter(void) {
+    struct rate_meter r;
+    memset(&r, 0, sizeof r);
+
+    /* 500 Hz stream (1 report every 2 ms for 1 s). */
+    for (int i = 0; i < 500; i++)
+        rate_meter_on_report(&r, 1000 + i * 2);
+    CHECK_EQ(r.hz, 0);
+    rate_meter_on_report(&r, 2000);
+    CHECK_EQ(r.hz, 500);
+
+    /* Stream goes quiet: 1 report left in the 2000..3000 window, then 0 after 4000. */
+    rate_meter_tick(&r, 2500);
+    CHECK_EQ(r.hz, 500);
+    rate_meter_tick(&r, 3000);
+    CHECK_EQ(r.hz, 1);
+    rate_meter_tick(&r, 4000);
+    CHECK_EQ(r.hz, 0);
+
+    /* Long silence jump resets rate to 0 without divide-by-zero. */
+    rate_meter_on_report(&r, 10000);
+    rate_meter_tick(&r, 15000);
+    CHECK_EQ(r.hz, 0);
+}
+
 int main(void) {
     scenario_wake_triggers_and_swallow();
     scenario_signout_and_turnoff_wait_release();
@@ -154,6 +179,7 @@ int main(void) {
     scenario_silence_and_neutralization();
     scenario_read_settle();
     scenario_node_backoff_and_mode_switch();
+    scenario_rate_meter();
     if (fails) { printf("test_slot: %d check(s) failed\n", fails); return 1; }
     printf("test_slot: all checks passed\n");
     return 0;

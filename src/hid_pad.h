@@ -7,6 +7,8 @@
 #include <stdint.h>
 #include "input.h"
 
+#define HID_USAGE_LIST_MAX 24
+
 /* One Input item: `count` values of `size` bits starting at `bit_offset` in the
  * report payload (after the optional report id byte). */
 struct hid_field {
@@ -15,8 +17,8 @@ struct hid_field {
     uint8_t size;
     uint8_t count;
     uint16_t usage_page;
-    uint16_t usage;            /* first usage */
-    uint16_t usage_list[8];    /* declared usages in order (non-consecutive lists like X,Y,Z,Rz) */
+    uint16_t usage;                          /* first usage */
+    uint16_t usage_list[HID_USAGE_LIST_MAX]; /* declared usages in order (e.g. X,Y,Z,Rz or reversed buttons) */
     uint8_t n_usage;
     int32_t logical_min, logical_max;
     uint8_t is_relative;

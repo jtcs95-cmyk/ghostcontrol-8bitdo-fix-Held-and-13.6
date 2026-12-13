@@ -76,3 +76,34 @@ static inline int node_backoff_active(int fails, long failed_at, long failed_mti
 static inline int node_failed_again(int fails) {
     return fails < NODE_BACKOFF_FAILS ? fails + 1 : NODE_BACKOFF_FAILS;
 }
+
+/* Rolling 1 s report rate meter (reports/s shown on the web page). */
+struct rate_meter {
+    uint32_t count;
+    long window_start;
+    uint16_t hz;
+};
+
+static inline void rate_meter_tick(struct rate_meter *r, long now) {
+    if (!r->window_start) return;
+    long dt = now - r->window_start;
+    if (dt < 1000) return;
+    if (dt >= 2000 && r->count == 0) {
+        r->hz = 0;
+    } else {
+        uint64_t hz = ((uint64_t)r->count * 1000u + (uint64_t)(dt / 2)) / (uint64_t)dt;
+        r->hz = hz > 65535u ? 65535u : (uint16_t)hz;
+    }
+    r->count = 0;
+    r->window_start = now ? now : 1;
+}
+
+static inline void rate_meter_on_report(struct rate_meter *r, long now) {
+    if (!r->window_start) {
+        r->window_start = now ? now : 1;
+        r->count = 1;
+        return;
+    }
+    if (now - r->window_start >= 1000) rate_meter_tick(r, now);
+    r->count++;
+}

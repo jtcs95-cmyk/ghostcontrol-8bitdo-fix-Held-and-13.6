@@ -189,6 +189,11 @@ static void serve(int c) {
         param(query, "on", on_s, sizeof(on_s));
         gc_capture(atoi(on_s));
         respond(c, 200, "text/plain", "ok", 2);
+    } else if (post && strcmp(path, "/debug") == 0) {
+        char on_s[8];
+        param(query, "on", on_s, sizeof(on_s));
+        gc_set_debug(atoi(on_s) != 0);
+        respond(c, 200, "text/plain", "ok", 2);
     } else if (post && strcmp(path, "/kill") == 0) {
         respond(c, 200, "text/plain", "stopping", 8);
         gc_stop();

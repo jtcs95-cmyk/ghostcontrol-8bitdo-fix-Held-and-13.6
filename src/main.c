@@ -50,7 +50,7 @@
 #include "mbus.h"
 
 #ifndef VERSION
-#define VERSION   "ghostcontrol-8bitdo v0.7"
+#define VERSION   "ghostcontrol-8bitdo v0.8-dev"
 #endif
 #define PROC_NAME "gc-8bitdo.elf"
 #define DATA_DIR  "/data/ghostpad"
@@ -75,12 +75,45 @@ extern int32_t sceKernelSendNotificationRequest(int, void *req, size_t size, int
 
 static long g_fast_until;    /* quick 100 ms scan window after disconnect / mode switch */
 static int g_take_sony;      /* GC_DS4_TAKE_SONY=1 or /data/ghostpad/take_sony */
+#ifdef GC_TESTER_LOG
+static int g_debug = 1;
+#else
+static int g_debug = 0;
+#endif
 static volatile sig_atomic_t g_stop;
 static int g_shutdown;
 static int g_sleeping;
 
 static void on_term(int sig) { (void)sig; g_stop = 1; }
 void gc_stop(void) { g_stop = 1; }
+
+/* Remember non-gamepad HID nodes (e.g. USB audio headsets) so they are logged
+ * and rejected once per plug-in instead of every 16 s. Keyed by (path, mtime). */
+static struct { char path[32]; long mtime; } g_hid_reject[8];
+
+static int hid_reject_hit(const char *path, long mtime) {
+    if (!mtime) return 0;
+    for (int i = 0; i < 8; i++)
+        if (g_hid_reject[i].path[0] && g_hid_reject[i].mtime == mtime &&
+            strcmp(g_hid_reject[i].path, path) == 0)
+            return 1;
+    return 0;
+}
+
+static void hid_reject_remember(const char *path, long mtime) {
+    if (!mtime) return;
+    int empty = -1;
+    for (int i = 0; i < 8; i++) {
+        if (g_hid_reject[i].path[0] && strcmp(g_hid_reject[i].path, path) == 0) {
+            g_hid_reject[i].mtime = mtime;
+            return;
+        }
+        if (!g_hid_reject[i].path[0] && empty < 0) empty = i;
+    }
+    int idx = empty >= 0 ? empty : 0;
+    snprintf(g_hid_reject[idx].path, sizeof g_hid_reject[idx].path, "%s", path);
+    g_hid_reject[idx].mtime = mtime;
+}
 
 /* Remember which HID interface parsed as a gamepad for multi-interface HID devices
  * (e.g. GameSir G7 SE). Keyed by (vid, pid, mtime) so mode switches refresh cleanly. */
@@ -246,7 +279,7 @@ struct slot {
     int nintendo;
     struct gc_profile map;
     struct gc_guide guide;
-#ifdef GC_TESTER_LOG
+    struct rate_meter rate;
     int raw_left;
     unsigned rx_5s;
     long rx_5s_at;
@@ -258,7 +291,6 @@ struct slot {
     uint64_t hid_moved;
     uint8_t hid_lo[6], hid_hi[6];
     int hid_range_seen;
-#endif
 };
 static struct slot g_slots[MAX_SLOTS];
 
@@ -695,7 +727,16 @@ static int slot_read(struct slot *s) {
         ep->ppBuffer = s->bufp; ep->pLength = s->lenv;
         ep->nFrames = 1; ep->timeout = 0; ep->aFrames = 0; ep->status = 0;
         if (ioctl(s->fd, USB_FS_START, &st) != 0) {
-            if (errno != EBUSY) return -1;
+            if (errno == EINTR) {
+                if (g_debug)
+                    gc_log("%s: %s: read start EINTR, retrying", s->path, kind_tag(s->id.kind));
+                return 0;
+            }
+            if (errno != EBUSY) {
+                if (g_debug)
+                    gc_log("%s: %s: read start failed (errno %d)", s->path, kind_tag(s->id.kind), errno);
+                return -1;
+            }
             int busy = errno;
             struct usb_fs_complete c = { .ep_index = 0 };
             struct usb_fs_stop stop0 = { .ep_index = 0 };
@@ -722,7 +763,12 @@ static int slot_read(struct slot *s) {
             if (ioctl(s->fd, USB_FS_COMPLETE, &c) == 0) {
                 if (c.ep_index != 0) continue;
                 done = 1;
+            } else if (errno == EINTR) {
+                if (g_debug)
+                    gc_log("%s: %s: read complete EINTR, retrying", s->path, kind_tag(s->id.kind));
             } else if (errno != EBUSY && errno != ETIMEDOUT && errno != EAGAIN && errno != EWOULDBLOCK) {
+                if (g_debug)
+                    gc_log("%s: %s: read complete failed (errno %d)", s->path, kind_tag(s->id.kind), errno);
                 return -1;
             }
         }
@@ -730,6 +776,9 @@ static int slot_read(struct slot *s) {
             s->in_done = 0;
             s->in_pending = 0;
             if (ep->status == 0) return (int)s->lenv[0];
+            if (g_debug && (s->errors == 0 || s->errors == 24 || s->errors == 49 || s->errors == 99))
+                gc_log("%s: %s: read ep status=%d (errors=%d)",
+                       s->path, kind_tag(s->id.kind), (int)ep->status, s->errors + 1);
             return ++s->errors >= 100 ? -2 : 0;
         }
         struct timeval wait = { 0, READ_WAIT_MS * 1000 };
@@ -823,7 +872,6 @@ static int detach_cb(int fd, unsigned iface, void *ctx) {
     return ioctl(fd, USB_IFACE_DRIVER_DETACH, &i);
 }
 
-#ifdef GC_TESTER_LOG
 #define DESCS_DIR DATA_DIR "/descs"
 
 static void log_hex(const char *path, const char *what, const uint8_t *d, int len) {
@@ -837,15 +885,22 @@ static void log_hex(const char *path, const char *what, const uint8_t *d, int le
     }
 }
 
+static struct { uint16_t vid, pid; unsigned iface; } g_desc_dumped[16];
+static int g_desc_dumped_n;
+
 static void dump_desc_tester(const char *path, const struct gc_usb_identity *id,
                              unsigned iface, const uint8_t *d, int len) {
-    static struct { uint16_t vid, pid; unsigned iface; } dumped[16];
-    static int dn;
     if (!d || len <= 0) return;
-    for (int i = 0; i < dn; i++)
-        if (dumped[i].vid == id->vid && dumped[i].pid == id->pid && dumped[i].iface == iface)
+    for (int i = 0; i < g_desc_dumped_n; i++)
+        if (g_desc_dumped[i].vid == id->vid && g_desc_dumped[i].pid == id->pid &&
+            g_desc_dumped[i].iface == iface)
             return;
-    if (dn < 16) { dumped[dn].vid = id->vid; dumped[dn].pid = id->pid; dumped[dn].iface = iface; dn++; }
+    if (g_desc_dumped_n < 16) {
+        g_desc_dumped[g_desc_dumped_n].vid = id->vid;
+        g_desc_dumped[g_desc_dumped_n].pid = id->pid;
+        g_desc_dumped[g_desc_dumped_n].iface = iface;
+        g_desc_dumped_n++;
+    }
     char what[48], file[96];
     snprintf(what, sizeof what, "hid: iface %u desc (%d B)", iface, len);
     log_hex(path, what, d, len);
@@ -858,7 +913,6 @@ static void dump_desc_tester(const char *path, const struct gc_usb_identity *id,
         close(fd);
     }
 }
-#endif
 
 /* Probe HID interfaces of a GC_KIND_HID device (cached per vid/pid/iface/mtime). */
 static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identity *id, long mtime) {
@@ -872,6 +926,7 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
     full.ugd_data = cfg; full.ugd_maxlen = sizeof cfg; full.ugd_config_index = 0;
     if (ioctl(fd, USB_GET_FULL_DESC, &full) != 0) return;
     unsigned n = full.ugd_actlen > sizeof cfg ? sizeof cfg : full.ugd_actlen;
+    int checked = 0, all_real = 1;
 
     for (unsigned i = 0; i + 8 < n;) {
         unsigned len = cfg[i];
@@ -879,19 +934,21 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
         if (cfg[i + 1] == 4 && len >= 9 && cfg[i + 5] == 0x03 && cfg[i + 6] == 0x00 && cfg[i + 7] == 0x00) {
             unsigned iface = cfg[i + 2];
             int err1 = 0, err2 = 0;
+            checked++;
             hid_cache_read(fd, id->vid, id->pid, iface, mtime, read_desc_cb, 0, detach_cb, &err1, &err2);
             const struct hid_cache_entry *ce = hid_cache_get(id->vid, id->pid, iface, mtime);
             struct hid_pad probe;
             if (!ce) {
+                all_real = 0;
                 gc_log("%s: hid: iface %u descriptor unavailable (err %d/%d)", path, iface, err1, err2);
             } else {
-#ifdef GC_TESTER_LOG
-                dump_desc_tester(path, id, iface, ce->d, ce->len);
-#endif
+                if (g_debug) dump_desc_tester(path, id, iface, ce->d, ce->len);
                 if (!hid_parse_descriptor(ce->d, (size_t)ce->len, id->vid, id->pid, &probe)) {
+                    if (!hid_has_app_collection(&probe)) all_real = 0;
                     gc_log("%s: hid: iface %u rejected (%s)", path, iface,
                            probe.why[0] ? probe.why : "not a gamepad");
                 } else if (!hid_has_dx(&probe)) {
+                    all_real = 0;
                     gc_log("%s: hid: iface %u descriptor truncated (no X axis), dropping", path, iface);
                     hid_cache_forget(id->vid, id->pid, iface);
                 } else {
@@ -902,6 +959,7 @@ static void scan_hid_ifaces(const char *path, int fd, const struct gc_usb_identi
         i += len;
     }
     if (best >= 0) hid_iface_set(id->vid, id->pid, mtime, best);
+    else if (checked > 0 && all_real) hid_reject_remember(path, mtime);
 }
 
 static int open_hid(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
@@ -1010,21 +1068,21 @@ static void usb_string(int fd, unsigned index, char *out, size_t cap) {
     out[n] = 0;
 }
 
-#ifdef GC_TESTER_LOG
-/* Once per (vid, pid) per run: log full device/config/interface/endpoint layout
- * and save config bytes under /data/ghostpad/descs/. Strings are read only for
+/* Once per (vid, pid) per run (or debug toggle): log full device/config/interface/endpoint
+ * layout and save config bytes under /data/ghostpad/descs/. Strings are read only for
  * devices left alone (never serial number — personal data). */
+static struct { uint16_t vid, pid; } g_census_said[24];
+static int g_census_n;
+
 static void usb_census(const char *path, int fd, int with_strings) {
-    static struct { uint16_t vid, pid; } said[24];
-    static int n;
     struct usb_device_descriptor dev = {0};
     char man[64] = "", prod[64] = "";
     if (ioctl(fd, USB_GET_DEVICE_DESC, &dev) != 0 || dev.bLength != 18) return;
     uint16_t vid = UGETW(dev.idVendor), pid = UGETW(dev.idProduct);
-    for (int i = 0; i < n; i++)
-        if (said[i].vid == vid && said[i].pid == pid) return;
-    if (n >= 24) return;
-    said[n].vid = vid; said[n].pid = pid; n++;
+    for (int i = 0; i < g_census_n; i++)
+        if (g_census_said[i].vid == vid && g_census_said[i].pid == pid) return;
+    if (g_census_n >= 24) return;
+    g_census_said[g_census_n].vid = vid; g_census_said[g_census_n].pid = pid; g_census_n++;
 
     if (with_strings) {
         usb_string(fd, dev.iManufacturer, man, sizeof man);
@@ -1069,7 +1127,6 @@ static void usb_census(const char *path, int fd, int with_strings) {
         }
     }
 }
-#endif
 
 /* ── Open / close / scan ──────────────────────────────────────────────── */
 static int open_controller(const char *path, long mtime, struct gc_usb_identity *id) {
@@ -1203,9 +1260,7 @@ static int slot_open(struct slot *s, const char *path, long mtime) {
     s->eps[0].nFrames = 1;
     s->eps[0].flags = USB_FS_FLAG_SINGLE_SHORT_OK | USB_FS_FLAG_MULTI_SHORT_OK;
     s->last_rx = now_ms();
-#ifdef GC_TESTER_LOG
-    s->raw_left = 3;
-#endif
+    s->raw_left = g_debug ? 3 : 0;
     gc_log("%s: %s %04x:%04x open, id %s, profile %s", path, ops->name, id.vid, id.pid,
            s->ident, s->profile);
     s->announce_at = now + 1000;
@@ -1262,6 +1317,7 @@ static void scan(void) {
         if (!free_slot) break;
         struct stat st;
         long mtime = stat(path, &st) == 0 ? (long)st.st_mtime : 0;
+        if (hid_reject_hit(path, mtime)) continue;
         long now = now_ms();
         struct node_fail *nf = node_fail_for(path);
         if (nf && node_backoff_active(nf->fails, nf->at, nf->mtime, mtime, now)) continue;
@@ -1269,9 +1325,7 @@ static void scan(void) {
         if (fd < 0) { node_refused(nf, now, mtime); continue; }
         struct gc_usb_identity id = {0};
         unsigned kind = gc_usb_inspect(fd, &id);
-#ifdef GC_TESTER_LOG
-        usb_census(path, fd, !kind);
-#endif
+        if (g_debug) usb_census(path, fd, !kind);
         if (!kind) {
             if (id.skip) note_once(path, &id, id.skip);
             close(fd);
@@ -1341,7 +1395,6 @@ static void maybe_create_pad(struct slot *s, long now) {
     notify((int)(s - g_slots) + 1, "%s\nConnected", type_line(s));
 }
 
-#ifdef GC_TESTER_LOG
 static void tester_on_report(struct slot *s, uint32_t len, int ok, long now) {
     s->rx_5s++;
     if (s->raw_left > 0) {
@@ -1409,14 +1462,11 @@ static void tester_tick_5s(struct slot *s, long now) {
     }
     s->rx_5s = 0;
 }
-#endif
 
 static void handle_report(struct slot *s, long now) {
     const struct pad_ops *ops = ops_of(s->id.kind);
     int ok = ops->parse && ops->parse(s, s->lenv[0], now);
-#ifdef GC_TESTER_LOG
-    tester_on_report(s, s->lenv[0], ok, now);
-#endif
+    if (g_debug) tester_on_report(s, s->lenv[0], ok, now);
     if (!ok) return;
     s->have_state = 1;
     s->neutralized = 0;
@@ -1434,10 +1484,14 @@ static int slot_poll(struct slot *s, long now) {
         struct stat st;
         s->mtime_check = now + 200;
         if (stat(s->path, &st) != 0) {
-            usb_gone(s);
-            return 0;
-        }
-        if (s->dev_mtime && (long)st.st_mtime != s->dev_mtime) {
+            if (errno == EINTR) {
+                if (g_debug) gc_log("%s: stat EINTR, retrying", s->path);
+            } else {
+                if (g_debug) gc_log("%s: stat failed (errno %d)", s->path, errno);
+                usb_gone(s);
+                return 0;
+            }
+        } else if (s->dev_mtime && (long)st.st_mtime != s->dev_mtime) {
             gc_log("%s: node re-enumerated (mtime %ld -> %ld)", s->path,
                    s->dev_mtime, (long)st.st_mtime);
             slot_close(s, "re-enumerated", NULL);
@@ -1459,12 +1513,12 @@ static int slot_poll(struct slot *s, long now) {
     if (n > 0) {
         s->errors = 0;
         s->last_rx = now;
+        rate_meter_on_report(&s->rate, now);
         got = 1;
         handle_report(s, now);
     }
-#ifdef GC_TESTER_LOG
-    tester_tick_5s(s, now);
-#endif
+    rate_meter_tick(&s->rate, now);
+    if (g_debug) tester_tick_5s(s, now);
     if (pad_silence_closes(s->id.kind) && now - s->last_rx > PAD_SILENCE_CLOSE_MS) {
         slot_close(s, "no reports for 5 s", "Lost signal, reconnecting");
         return 0;
@@ -1482,17 +1536,39 @@ static int slot_poll(struct slot *s, long now) {
 }
 
 /* ── Web API glue ─────────────────────────────────────────────────────── */
+void gc_set_debug(int on) {
+    int want = on ? 1 : 0;
+    if (g_debug == want) return;
+    g_debug = want;
+    gc_log("debug logging: %s", g_debug ? "ON" : "OFF");
+    if (g_debug) {
+        g_census_n = 0;
+        g_desc_dumped_n = 0;
+        for (int i = 0; i < MAX_SLOTS; i++) {
+            if (!g_slots[i].used) continue;
+            g_slots[i].raw_left = 3;
+            g_slots[i].rx_5s = 0;
+            g_slots[i].rx_5s_at = 0;
+            gc_log("%s: active %s %04x:%04x pad=%d hz=%u profile=%s",
+                   g_slots[i].path, ops_of(g_slots[i].id.kind)->name,
+                   g_slots[i].id.vid, g_slots[i].id.pid, g_slots[i].pad >= 0,
+                   (unsigned)g_slots[i].rate.hz, g_slots[i].profile);
+        }
+    }
+}
+
 size_t gc_status_json(char *buf, size_t size) {
     size_t n = 0;
 #define PUT(...) do { int w = snprintf(buf + n, n < size ? size - n : 0, __VA_ARGS__); \
                       if (w > 0) n += (size_t)w; } while (0)
-    PUT("{\"version\":\"" VERSION "\",\"controllers\":[");
+    PUT("{\"version\":\"" VERSION "\",\"debug\":%d,\"controllers\":[", g_debug);
     for (int i = 0, first = 1; i < MAX_SLOTS; i++) {
         const struct slot *s = &g_slots[i];
         if (!s->used) continue;
-        PUT("%s{\"slot\":%d,\"id\":\"%s\",\"profile\":\"%s\",\"switch\":%d,\"nintendo\":%d,"
+        PUT("%s{\"slot\":%d,\"id\":\"%s\",\"kind\":\"%s\",\"hz\":%u,\"profile\":\"%s\",\"switch\":%d,\"nintendo\":%d,"
             "\"vid\":\"%04x\",\"pid\":\"%04x\",\"pad\":%d,\"buttons\":%u,\"lt\":%u,\"rt\":%u}",
-            first ? "" : ",", i + 1, s->ident, s->profile, s->id.kind == GC_KIND_SWITCH, s->nintendo,
+            first ? "" : ",", i + 1, s->ident, ops_of(s->id.kind)->name, (unsigned)s->rate.hz,
+            s->profile, s->id.kind == GC_KIND_SWITCH, s->nintendo,
             s->id.vid, s->id.pid, s->pad >= 0, (unsigned)s->in.buttons, s->in.lt, s->in.rt);
         first = 0;
     }

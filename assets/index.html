@@ -166,6 +166,7 @@ h2:first-child { margin-top: 0; }
   <div class="pmenu hidden" id="pmenu"></div>
   <div class="hint"><b>Menu + RB / LB</b> on the controller: next / previous profile.</div>
   <div class="labels" style="margin-top:18px"><span class="mut">Theme</span><div class="seg"><button id="thL">Light</button><button id="thD">Dark</button></div></div>
+  <div class="labels" style="margin-top:10px"><span class="mut">Debug log</span><div class="seg"><button id="dbgOff" class="on">Off</button><button id="dbgOn">On</button></div></div>
 </aside>
 
 <main class="main">
@@ -311,7 +312,12 @@ function say(text, kind) {
 }
 
 /* ── controllers ── */
-function ctlName(c) { return c.switch ? "8BitDo / Switch Pro" : "Xbox · wired"; }
+function ctlName(c) {
+  if (c.kind == "Switch") return "8BitDo / Switch Pro";
+  if (c.kind) return c.kind;
+  return c.switch ? "8BitDo / Switch Pro" : "Xbox · wired";
+}
+function hzText(hz) { return hz > 0 ? " · " + hz + " Hz" : ""; }
 function renderPads() {
   var box = $("pads"); box.innerHTML = "";
   if (!ctls.length) {
@@ -320,8 +326,9 @@ function renderPads() {
   }
   ctls.forEach(function (c) {
     var b = el("button", "pad" + (sameCtl(c, ctl) ? " on" : ""));
-    b.innerHTML = '<span class="num">' + c.slot + "</span><div>" + ctlName(c) + "<small>" + sym(c.profile) + c.profile +
-      (c.pad ? "" : " · press Xbox to start") + "</small></div>";
+    b.innerHTML = '<span class="num">' + c.slot + "</span><div>" + ctlName(c) +
+      '<span class="mut" id="hz_' + c.slot + '">' + hzText(c.hz || 0) + "</span><small>" + sym(c.profile) + c.profile +
+      (c.pad ? "" : (c.kind == "HID" ? " · press any button" : " · press Xbox to start")) + "</small></div>";
     b.onclick = function () { choose(c); };
     box.appendChild(b);
   });
@@ -587,7 +594,9 @@ function poll() {
   var cap = (picker || tester) ? "?cap=2" : "";
   fetch("/status" + cap).then(function (r) { return r.json(); }).then(function (s) {
     $("live").className = "live on"; $("ver").textContent = s.version;
-    var key = JSON.stringify([s.profiles, s.controllers.map(function (c) { return [c.slot, c.id, c.profile, c.pad, c.nintendo]; })]);
+    var dbg = !!s.debug;
+    $("dbgOff").className = dbg ? "" : "on"; $("dbgOn").className = dbg ? "on" : "";
+    var key = JSON.stringify([s.profiles, s.controllers.map(function (c) { return [c.slot, c.id, c.kind, c.profile, c.pad, c.nintendo]; })]);
     if (key != poll.key) {
       poll.key = key; ctls = s.controllers; profiles = s.profiles;
       var match = null;
@@ -599,6 +608,10 @@ function poll() {
       else if (ctl.profile != loaded && !changes()) load();
       else refreshBar();
     }
+    s.controllers.forEach(function (c) {
+      var hzEl = $("hz_" + c.slot);
+      if (hzEl) hzEl.textContent = hzText(c.hz || 0);
+    });
     var live = null, hot = {};
     s.controllers.forEach(function (c) { if (sameCtl(c, ctl)) live = c; });
     liveState = live;
@@ -676,6 +689,13 @@ var stored = null;
 try { stored = localStorage.getItem("gc-theme"); } catch (e) {}
 theme(stored == "dark");
 $("thL").onclick = function () { theme(false); }; $("thD").onclick = function () { theme(true); };
+function setDebug(on) {
+  post("/debug?on=" + (on ? "1" : "0")).then(function () {
+    $("dbgOff").className = on ? "" : "on"; $("dbgOn").className = on ? "on" : "";
+    say("Debug logging " + (on ? "enabled" : "disabled") + ".", "ok");
+  }).catch(function (e) { say("Failed: " + e.message, "err"); });
+}
+$("dbgOff").onclick = function () { setDebug(false); }; $("dbgOn").onclick = function () { setDebug(true); };
 $("kill").onclick = function () {
   post("/kill").then(function () {
     poll.dead = 1; clearTimeout(poll.t);

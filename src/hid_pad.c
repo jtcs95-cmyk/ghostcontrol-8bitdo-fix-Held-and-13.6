@@ -71,6 +71,7 @@ static int usage_known(uint16_t page, uint32_t usage) {
     if (page == 0x01)
         return (usage >= 0x30 && usage <= 0x39) || (usage >= 0x90 && usage <= 0x93);
     if (page == 0x02) return usage == 0xc4 || usage == 0xc5;
+    if (page == 0x0c) return usage == 0x0040 || usage == 0x00b2 || usage == 0x0223 || usage == 0x0224;
     return 0;
 }
 
@@ -78,7 +79,7 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
                          struct hid_pad *pad) {
     struct id_bits ib[8];
     unsigned nib = 0, depth = 0, nusages = 0;
-    uint32_t usages[16];
+    uint32_t usages[HID_USAGE_LIST_MAX];
     uint16_t usage_page = 0, usage_min = 0;
     int32_t lmin = 0, lmax = 0;
     uint32_t rsize = 0, rcount = 0;
@@ -143,7 +144,7 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
                         f->usage_page = (uint16_t)(u >> 16);
                         f->usage = (uint16_t)(u & 0xffff);
                         if (nusages) {
-                            f->n_usage = (uint8_t)(nusages > 8 ? 8 : nusages);
+                            f->n_usage = (uint8_t)(nusages > HID_USAGE_LIST_MAX ? HID_USAGE_LIST_MAX : nusages);
                             for (unsigned k2 = 0; k2 < f->n_usage; k2++)
                                 f->usage_list[k2] = (uint16_t)(usages[k2] & 0xffff);
                         } else {
@@ -177,11 +178,11 @@ int hid_parse_descriptor(const uint8_t *d, size_t n, uint16_t vid, uint16_t pid,
             }
         } else if (type == 2) {             /* local */
             if (tag == 0x0) {
-                if (nusages < 16) usages[nusages++] = ((uint32_t)usage_page << 16) | (val & 0xffff);
+                if (nusages < HID_USAGE_LIST_MAX) usages[nusages++] = ((uint32_t)usage_page << 16) | (val & 0xffff);
             } else if (tag == 0x1) {
                 usage_min = (uint16_t)val;
             } else if (tag == 0x2) {
-                if (nusages < 16) usages[nusages++] = ((uint32_t)usage_page << 16) | usage_min;
+                if (nusages < HID_USAGE_LIST_MAX) usages[nusages++] = ((uint32_t)usage_page << 16) | usage_min;
             }
         }
         i += 1 + size;
@@ -358,6 +359,13 @@ int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
                 if (gi >= 0) {
                     if (v) out->buttons |= GI_BIT(gi);
                     used = 1;
+                }
+            } else if (f->usage_page == 0x0c) {
+                switch (usage) {
+                case 0x0040: if (v) out->buttons |= GI_BIT(GI_MENU);  used = 1; break;
+                case 0x00b2: if (v) out->buttons |= GI_BIT(GI_SHARE); used = 1; break;
+                case 0x0223: if (v) out->buttons |= GI_BIT(GI_XBOX);  used = 1; break;
+                case 0x0224: if (v) out->buttons |= GI_BIT(GI_VIEW);  used = 1; break;
                 }
             }
         }
