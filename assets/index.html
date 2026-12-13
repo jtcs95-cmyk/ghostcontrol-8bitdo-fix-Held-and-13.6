@@ -189,7 +189,7 @@ h2:first-child { margin-top: 0; }
   <div class="head"><h1 id="title">Buttons</h1>
     <button class="btn" id="btnTest" style="height:38px;padding:0 16px;font-size:14px">Test buttons</button>
     <button class="btn" id="btnRumble" style="height:38px;padding:0 16px;font-size:14px">Test rumble</button>
-    <div class="seg"><button id="tabB" class="on">Buttons</button><button id="tabS">Sticks &amp; triggers</button><button id="tabH">Help</button></div></div>
+    <div class="seg"><button id="tabB" class="on">Buttons</button><button id="tabS">Sticks &amp; rumble</button><button id="tabH">Help</button></div></div>
   <div id="banner" class="banner hidden">This controller uses the Switch protocol (8BitDo adapter or Switch Pro): LT and RT are on / off only, without analog travel.</div>
   <section id="pageB"><div class="grid" id="rows"></div><div class="unused hidden" id="unused"></div></section>
   <section id="pageS" class="hidden"><div id="settings"></div></section>
@@ -270,9 +270,11 @@ var SWITCHES = [["touch_combo", "View + Menu = touchpad", "Press both together f
   ["swap_sticks", "Swap sticks", "The left stick works as the right one and back"],
   ["invert_left_x", "Invert left stick X", ""], ["invert_left_y", "Invert left stick Y", ""],
   ["invert_right_x", "Invert right stick X", ""], ["invert_right_y", "Invert right stick Y", ""]];
-var STEPS = [["deadzone_left", "Left stick dead zone", "Ignore small movements around the centre", 0, 50],
-  ["deadzone_right", "Right stick dead zone", "", 0, 50],
-  ["trigger_threshold", "LT / RT press point", "How far a trigger goes before L2 / R2 counts as pressed", 1, 99]];
+var STEPS = [["deadzone_left", "Left stick dead zone", "Ignore small movements around the centre", 0, 50, 1],
+  ["deadzone_right", "Right stick dead zone", "", 0, 50, 1],
+  ["trigger_threshold", "LT / RT press point", "How far a trigger goes before L2 / R2 counts as pressed", 1, 99, 1],
+  ["rumble_large", "Left motor (large rumble)", "Heavy / low vibration strength (0% = off)", 0, 100, 5],
+  ["rumble_small", "Right motor (small rumble)", "Light / high vibration strength (0% = off)", 0, 100, 5]];
 var DEFAULT = "Default";
 var m = {}, saved = {}, ctl = null, ctls = [], profiles = [DEFAULT], loaded = null, menuOpen = false, armed = 0, leaveAsked = 0;
 var picker = null, tester = null, liveState = null, allowExit = false, circleHoldAt = 0, exitSent = false;
@@ -581,9 +583,10 @@ function renderSettings() {
   });
   STEPS.forEach(function (s) {
     var row = el("div", "set", '<div><div class="t">' + s[1] + "</div>" + (s[2] ? '<div class="d">' + s[2] + "</div>" : "") + "</div>");
-    var st = el("div", "step"), minus = el("button", "", "−"), plus = el("button", "", "+"), out = el("output", "", (m[s[0]] || 0) + "%");
+    var st = el("div", "step"), minus = el("button", "", "−"), plus = el("button", "", "+"), out = el("output", "", (m[s[0]] != null ? m[s[0]] : 0) + "%");
+    var step = s[5] || 1;
     var add = function (d) { m[s[0]] = String(Math.min(s[4], Math.max(s[3], (+m[s[0]] || 0) + d))); out.textContent = m[s[0]] + "%"; refreshBar(); };
-    minus.onclick = function () { add(-1); }; plus.onclick = function () { add(1); };
+    minus.onclick = function () { add(-step); }; plus.onclick = function () { add(step); };
     st.appendChild(minus); st.appendChild(out); st.appendChild(plus); row.appendChild(st); o.appendChild(row);
   });
 }
@@ -624,7 +627,7 @@ function undo() { m = parse(format(saved)); render(); }
 /* ── tabs ── */
 function tab(which) {
   ["B", "S", "H"].forEach(function (t) { $("tab" + t).className = t == which ? "on" : ""; $("page" + t).classList.toggle("hidden", t != which); });
-  $("title").textContent = { B: "Buttons", S: "Sticks & triggers", H: "Help" }[which];
+  $("title").textContent = { B: "Buttons", S: "Sticks & rumble", H: "Help" }[which];
 }
 
 /* ── live status ── */

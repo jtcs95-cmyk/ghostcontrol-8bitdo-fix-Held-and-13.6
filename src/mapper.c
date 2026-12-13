@@ -38,6 +38,8 @@ void mapper_defaults(struct gc_profile *p) {
     memcpy(p->map, map, sizeof(map));
     p->touch_combo = 1;
     p->trigger_threshold = 6;
+    p->rumble_large = 100;
+    p->rumble_small = 100;
 }
 
 /* ── View + Menu = touchpad click ─────────────────────────────────────────
@@ -138,7 +140,7 @@ void mapper_apply(const struct gc_profile *p, const struct gc_input *in,
 static const char *const opt_names[] = {
     "touch_combo", "swap_sticks", "invert_left_x", "invert_left_y",
     "invert_right_x", "invert_right_y", "deadzone_left", "deadzone_right",
-    "trigger_threshold"
+    "trigger_threshold", "rumble_large", "rumble_small"
 };
 enum { OPT_COUNT = sizeof(opt_names) / sizeof(opt_names[0]) };
 
@@ -149,7 +151,9 @@ static uint8_t *opt_ptr(struct gc_profile *p, int i, int *lo, int *hi) {
     case 1: return &p->swap_sticks;
     case 2: case 3: case 4: case 5: return &p->invert[i - 2];
     case 6: case 7: *hi = 50; return &p->deadzone[i - 6];
-    default: *lo = 1; *hi = 99; return &p->trigger_threshold;
+    case 8: *lo = 1; *hi = 99; return &p->trigger_threshold;
+    case 9: *hi = 100; return &p->rumble_large;
+    default: *hi = 100; return &p->rumble_small;
     }
 }
 

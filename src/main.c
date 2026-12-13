@@ -737,8 +737,8 @@ static void rumble_tick(struct slot *s, long now) {
     uint8_t large = s->rumble.last_large, small = s->rumble.last_small;
     if (s->rumble.test_until) {
         if (now < s->rumble.test_until) {
-            large = s->rumble.test_large;
-            small = s->rumble.test_small;
+            large = rumble_scale(s->rumble.test_large, s->map.rumble_large);
+            small = rumble_scale(s->rumble.test_small, s->map.rumble_small);
         } else {
             s->rumble.test_until = 0;
             large = 0;
@@ -750,8 +750,8 @@ static void rumble_tick(struct slot *s, long now) {
         uint8_t rem[64];
         memset(rem, 0, sizeof rem);
         if (scePadVirtualDeviceGetRemoteSetting(s->pad, rem) != 0) return;
-        large = rem[3];
-        small = rem[4];
+        large = rumble_scale(rem[3], s->map.rumble_large);
+        small = rumble_scale(rem[4], s->map.rumble_small);
     } else {
         large = 0;
         small = 0;

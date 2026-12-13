@@ -29,6 +29,8 @@ struct gc_profile {
     uint8_t invert[4];          /* left x, left y, right x, right y */
     uint8_t deadzone[2];        /* percent, left / right stick */
     uint8_t trigger_threshold;  /* percent of travel at which LT/RT count as pressed */
+    uint8_t rumble_large;       /* percent 0..100, left / large motor */
+    uint8_t rumble_small;       /* percent 0..100, right / small motor */
 };
 
 /* View + Menu chord detector, one per controller. */
