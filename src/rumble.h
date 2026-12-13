@@ -14,6 +14,8 @@
 struct rumble_state {
     uint8_t last_large;
     uint8_t last_small;
+    uint8_t test_large;
+    uint8_t test_small;
     uint8_t seq;
     uint8_t err_streak;
     uint8_t disabled;

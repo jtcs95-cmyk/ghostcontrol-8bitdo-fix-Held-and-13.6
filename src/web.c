@@ -195,7 +195,14 @@ static void serve(int c) {
         gc_set_debug(atoi(on_s) != 0);
         respond(c, 200, "text/plain", "ok", 2);
     } else if (post && strcmp(path, "/rumble") == 0) {
-        if (gc_rumble_test(slot, id) != 0) respond(c, 409, "text/plain", "controller changed", 18);
+        char mode[8];
+        param(query, "mode", mode, sizeof(mode));
+        uint8_t l = 180, sm = 180;
+        int ms = 1000;
+        if (mode[0] == 'L') { l = 200; sm = 0; }
+        else if (mode[0] == 'R') { l = 0; sm = 200; }
+        else if (mode[0] == '0') { l = 0; sm = 0; ms = 0; }
+        if (gc_rumble_test(slot, id, l, sm, ms) != 0) respond(c, 409, "text/plain", "controller changed", 18);
         else respond(c, 200, "text/plain", "ok", 2);
     } else if (post && strcmp(path, "/kill") == 0) {
         respond(c, 200, "text/plain", "stopping", 8);

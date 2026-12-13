@@ -132,6 +132,11 @@ h2:first-child { margin-top: 0; }
 .ttrig div { display: flex; justify-content: space-between; margin-bottom: 4px; }
 .tbar { height: 10px; border-radius: 5px; background: var(--chip); overflow: hidden; }
 .tbar i { display: block; height: 100%; background: var(--acc); width: 0; }
+.rmotors { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.rmot { padding: 16px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--card); text-align: center; }
+.rmot.hot { border: 2px solid var(--acc); background: var(--acc-soft); }
+.rmot b { display: block; font-size: 16px; margin-bottom: 4px; }
+.rmot small { display: block; color: var(--mut); font-size: 13px; }
 .exithint { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); z-index: 20; background: var(--card); border: 2px solid var(--acc); border-radius: 999px; padding: 10px 22px; font-weight: 700; box-shadow: 0 8px 24px #0004; }
 
 /* settings tab */
@@ -740,10 +745,56 @@ $("kill").onclick = function () {
   }).catch(function (e) { alert("Could not stop: " + e.message); });
 };
 $("undo").onclick = undo; $("apply").onclick = apply; $("saveNew").onclick = saveNew; $("btnTest").onclick = openTester;
-$("btnRumble").onclick = function () {
+function openRumbleTest() {
   if (!ctl) { say("No controller selected.", "warn"); return; }
-  post("/rumble?" + q()).then(function () { say("Rumble pulse sent.", "ok"); }).catch(gone);
-};
+  if (picker) picker.close();
+  if (tester) tester.close();
+  var veil = el("div", "veil"), dlg = el("div", "dlg pickdlg");
+  dlg.innerHTML = '<h3>Test rumble</h3><p id="rStat">Testing each motor for 1 second…</p>';
+  var grid = el("div", "rmotors");
+  var mL = el("button", "rmot", "<b>Left · Large motor</b><small>Heavy / low vibration (1 s)</small>");
+  var mR = el("button", "rmot", "<b>Right · Small motor</b><small>Light / high vibration (1 s)</small>");
+  grid.appendChild(mL); grid.appendChild(mR);
+  var timers = [];
+  var clearT = function () { timers.forEach(clearTimeout); timers = []; mL.classList.remove("hot"); mR.classList.remove("hot"); };
+  var close = function () {
+    clearT();
+    if (ctl) post("/rumble?" + q() + "&mode=0").catch(function () {});
+    if (veil.parentNode) document.body.removeChild(veil);
+  };
+  var fire = function (mode, btn, text) {
+    clearT();
+    btn.classList.add("hot");
+    $("rStat").textContent = text;
+    post("/rumble?" + q() + "&mode=" + mode).catch(gone);
+    timers.push(setTimeout(function () { btn.classList.remove("hot"); $("rStat").textContent = "Done. Click a motor or Run again."; }, 1000));
+  };
+  var runSeq = function () {
+    clearT();
+    mL.classList.add("hot");
+    $("rStat").textContent = "Left side · Large motor (1 s)…";
+    post("/rumble?" + q() + "&mode=L").catch(gone);
+    timers.push(setTimeout(function () { mL.classList.remove("hot"); $("rStat").textContent = "Switching to right motor…"; }, 1000));
+    timers.push(setTimeout(function () {
+      mR.classList.add("hot");
+      $("rStat").textContent = "Right side · Small motor (1 s)…";
+      post("/rumble?" + q() + "&mode=R").catch(gone);
+    }, 1150));
+    timers.push(setTimeout(function () {
+      mR.classList.remove("hot");
+      $("rStat").textContent = "Done. Click a motor or Run again.";
+    }, 2150));
+  };
+  mL.onclick = function () { fire("L", mL, "Left side · Large motor (1 s)…"); };
+  mR.onclick = function () { fire("R", mR, "Right side · Small motor (1 s)…"); };
+  var end = el("div", "end");
+  var again = el("button", "btn", "Run again"); again.onclick = runSeq;
+  var closeBtn = el("button", "btn pri", "Close"); closeBtn.onclick = close;
+  end.appendChild(again); end.appendChild(closeBtn);
+  dlg.appendChild(grid); dlg.appendChild(end); veil.appendChild(dlg); document.body.appendChild(veil);
+  runSeq();
+}
+$("btnRumble").onclick = openRumbleTest;
 if (history.pushState) {
   history.pushState({ gcGuard: 1 }, "");
   window.addEventListener("popstate", function () {

@@ -736,8 +736,8 @@ static void rumble_tick(struct slot *s, long now) {
     uint8_t large = s->rumble.last_large, small = s->rumble.last_small;
     if (s->rumble.test_until) {
         if (now < s->rumble.test_until) {
-            large = 180;
-            small = 140;
+            large = s->rumble.test_large;
+            small = s->rumble.test_small;
         } else {
             s->rumble.test_until = 0;
             large = 0;
@@ -1662,12 +1662,18 @@ static struct slot *slot_by(int slot, const char *id) {
     return s->used && strcmp(s->ident, id) == 0 ? s : NULL;
 }
 
-int gc_rumble_test(int slot, const char *id) {
+int gc_rumble_test(int slot, const char *id, uint8_t large, uint8_t small, int ms) {
     struct slot *s = slot_by(slot, id);
     if (!s) return -1;
+    if (ms <= 0 || (!large && !small)) {
+        rumble_stop(s);
+        return 0;
+    }
     s->rumble.disabled = 0;
     s->rumble.err_streak = 0;
-    s->rumble.test_until = now_ms() + 400;
+    s->rumble.test_large = large;
+    s->rumble.test_small = small;
+    s->rumble.test_until = now_ms() + ms;
     return 0;
 }
 
