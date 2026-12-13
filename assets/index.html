@@ -121,6 +121,17 @@ h2:first-child { margin-top: 0; }
 .tbtn.hot { border: 2px solid var(--acc); background: var(--acc-soft); }
 .tbtn small { display: block; color: var(--mut); font-size: 12px; }
 .tlast { background: var(--acc-soft); border: 1.5px solid var(--acc); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.tanalog { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); }
+.tswrap { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--mut); }
+.tstick { position: relative; width: 72px; height: 72px; border-radius: 50%; background: var(--side); border: 1.5px solid var(--line); flex: none; }
+.tstick::before { content: ""; position: absolute; left: 50%; top: 8px; bottom: 8px; width: 1px; background: var(--line); }
+.tstick::after { content: ""; position: absolute; top: 50%; left: 8px; right: 8px; height: 1px; background: var(--line); }
+.tdot { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--acc); transform: translate(-50%, -50%); left: 50%; top: 50%; z-index: 1; }
+.ttrigs { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 120px; }
+.ttrig { font-size: 13px; }
+.ttrig div { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.tbar { height: 10px; border-radius: 5px; background: var(--chip); overflow: hidden; }
+.tbar i { display: block; height: 100%; background: var(--acc); width: 0; }
 .exithint { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); z-index: 20; background: var(--card); border: 2px solid var(--acc); border-radius: 999px; padding: 10px 22px; font-weight: 700; box-shadow: 0 8px 24px #0004; }
 
 /* settings tab */
@@ -484,8 +495,18 @@ function openTester() {
   circleHoldAt = 0;
   $("exitHint").classList.add("hidden");
   var veil = el("div", "veil"), dlg = el("div", "dlg");
-  dlg.innerHTML = "<h3>Test buttons</h3><p>Press any button. Click Exit below to close.</p>";
+  dlg.innerHTML = "<h3>Test buttons</h3><p>Press any button or move sticks &amp; triggers. Click Exit below to close.</p>";
+  var padHint = el("div", "banner" + (liveState && liveState.pad ? " hidden" : ""),
+    "Virtual controller is not active yet — press Xbox / Menu (or any button in HID) to connect it to the console.");
+  padHint.id = "tPadHint";
   var lastBox = el("div", "tlast", '<span>Last pressed</span><span id="tLastVal" class="mut">Waiting for input…</span>');
+  var analog = el("div", "tanalog",
+    '<div class="tswrap"><div class="tstick"><span class="tdot" id="tDotL"></span></div><span>L <b id="tValL">128,128</b></span></div>' +
+    '<div class="ttrigs">' +
+      '<div class="ttrig"><div><span>' + label("lt") + '</span><span class="mut" id="tValLt">0%</span></div><span class="tbar"><i id="tBarLt"></i></span></div>' +
+      '<div class="ttrig"><div><span>' + label("rt") + '</span><span class="mut" id="tValRt">0%</span></div><span class="tbar"><i id="tBarRt"></i></span></div>' +
+    '</div>' +
+    '<div class="tswrap"><div class="tstick"><span class="tdot" id="tDotR"></span></div><span>R <b id="tValR">128,128</b></span></div>');
   var grid = el("div", "tgrid");
   IN.forEach(function (k) {
     var d = el("div", "tbtn"); d.id = "tbtn_" + k;
@@ -503,7 +524,7 @@ function openTester() {
   post("/capture?on=2").catch(function () {});
   exitBtn.onclick = close;
   end.appendChild(exitBtn);
-  dlg.appendChild(lastBox); dlg.appendChild(grid); dlg.appendChild(end);
+  dlg.appendChild(padHint); dlg.appendChild(lastBox); dlg.appendChild(analog); dlg.appendChild(grid); dlg.appendChild(end);
   veil.appendChild(dlg); document.body.appendChild(veil);
   var curB = liveState ? liveState.buttons : 0, curLt = liveState ? liveState.lt : 0, curRt = liveState ? liveState.rt : 0;
   tester = {
@@ -512,6 +533,18 @@ function openTester() {
     prevLt: curLt,
     prevRt: curRt,
     update: function (live) {
+      $("tPadHint").classList.toggle("hidden", !!live.pad);
+      var lx = live.lx != null ? live.lx : 128, ly = live.ly != null ? live.ly : 128;
+      var rx = live.rx != null ? live.rx : 128, ry = live.ry != null ? live.ry : 128;
+      $("tDotL").style.left = (lx * 100 / 255).toFixed(1) + "%";
+      $("tDotL").style.top = (ly * 100 / 255).toFixed(1) + "%";
+      $("tValL").textContent = lx + "," + ly;
+      $("tDotR").style.left = (rx * 100 / 255).toFixed(1) + "%";
+      $("tDotR").style.top = (ry * 100 / 255).toFixed(1) + "%";
+      $("tValR").textContent = rx + "," + ry;
+      var ltp = Math.round(live.lt * 100 / 255), rtp = Math.round(live.rt * 100 / 255);
+      $("tBarLt").style.width = ltp + "%"; $("tValLt").textContent = ltp + "%";
+      $("tBarRt").style.width = rtp + "%"; $("tValRt").textContent = rtp + "%";
       var fresh = live.buttons & ~tester.prevB;
       var hit = null;
       if (fresh) {
