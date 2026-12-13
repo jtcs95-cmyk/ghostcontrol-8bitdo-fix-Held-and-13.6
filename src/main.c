@@ -41,6 +41,7 @@
 #include "hid_pad.h"
 #include "hid_cache.h"
 #include "pad_rules.h"
+#include "rumble.h"
 #include "xinput_pad.h"
 #include "gip_pad.h"
 #include "usb_io.h"
@@ -71,6 +72,7 @@ extern int32_t scePadSetProcessPrivilege(int32_t privilege);
 extern int32_t scePadVirtualDeviceAddDevice(void *param, int32_t type);
 extern int32_t scePadVirtualDeviceDeleteDevice(int32_t handle);
 extern int32_t scePadVirtualDeviceInsertData(int32_t handle, const void *data);
+extern int32_t scePadVirtualDeviceGetRemoteSetting(int32_t handle, void *out);
 extern int32_t sceKernelSendNotificationRequest(int, void *req, size_t size, int);
 
 static long g_fast_until;    /* quick 100 ms scan window after disconnect / mode switch */
@@ -280,6 +282,7 @@ struct slot {
     struct gc_profile map;
     struct gc_guide guide;
     struct rate_meter rate;
+    struct rumble_state rumble;
     int raw_left;
     unsigned rx_5s;
     long rx_5s_at;
@@ -296,6 +299,7 @@ static struct slot g_slots[MAX_SLOTS];
 
 static int slot_poll(struct slot *s, long now);
 static const char *type_line(const struct slot *s);
+static void rumble_stop(struct slot *s);
 
 static int g_in_console;
 static void pump(struct slot *self) {
@@ -458,6 +462,7 @@ static void pad_delete(struct slot *s, const char *toast) {
 }
 
 static void pad_drop(struct slot *s, const char *toast) {
+    rumble_stop(s);
     pad_delete(s, toast);
     s->user = -1; s->gone = 0;
     s->retry_at = 0;
@@ -713,6 +718,53 @@ static const char *kind_tag(unsigned kind) {
 
 static int pad_send(struct slot *s, const void *data, uint32_t len) {
     return usb_send(s->fd, s->eps, &s->in_done, data, len);
+}
+
+static void rumble_stop(struct slot *s) {
+    if (!s || s->fd < 0 || !s->out_open || s->rumble.disabled) return;
+    if (!s->rumble.last_large && !s->rumble.last_small && !s->rumble.test_until) return;
+    uint8_t pkt[RUMBLE_MAX];
+    size_t len = rumble_encode(s->id.kind, s->id.vid, s->id.pid, 0, 0, s->rumble.seq, pkt);
+    if (len > 0) pad_send(s, pkt, (uint32_t)len);
+    s->rumble.last_large = 0;
+    s->rumble.last_small = 0;
+    s->rumble.test_until = 0;
+}
+
+static void rumble_tick(struct slot *s, long now) {
+    if (!s->out_open || s->rumble.disabled) return;
+    uint8_t large = s->rumble.last_large, small = s->rumble.last_small;
+    if (s->rumble.test_until) {
+        if (now < s->rumble.test_until) {
+            large = 180;
+            small = 140;
+        } else {
+            s->rumble.test_until = 0;
+            large = 0;
+            small = 0;
+        }
+    } else if (s->pad >= 0) {
+        if (now - s->rumble.last_poll < RUMBLE_POLL_MS) return;
+        s->rumble.last_poll = now;
+        uint8_t rem[64];
+        memset(rem, 0, sizeof rem);
+        if (scePadVirtualDeviceGetRemoteSetting(s->pad, rem) != 0) return;
+        large = rem[3];
+        small = rem[4];
+    } else {
+        large = 0;
+        small = 0;
+    }
+    if (!rumble_should_send(&s->rumble, large, small, now)) return;
+    uint8_t pkt[RUMBLE_MAX];
+    size_t len = rumble_encode(s->id.kind, s->id.vid, s->id.pid, large, small, s->rumble.seq, pkt);
+    if (len == 0) { s->rumble.disabled = 1; return; }
+    int rc = pad_send(s, pkt, (uint32_t)len);
+    rumble_record(&s->rumble, large, small, rc == 0, now);
+    if (s->rumble.disabled)
+        gc_log("%s: rumble disabled after %d write errors", s->path, RUMBLE_MAX_ERRS);
+    else if (g_debug && rc == 0 && (large || small))
+        gc_log("%s: rumble L=%u S=%u", s->path, large, small);
 }
 
 /* 0: nothing this tick, >0: report length in s->buf, -1: USB gone, -2: too many errors,
@@ -1205,6 +1257,7 @@ static void slot_close(struct slot *s, const char *why, const char *toast) {
     struct usb_fs_close close_out = { .ep_index = 1 }, close_in = { .ep_index = 0 };
     struct usb_fs_uninit uninit = {0};
     if (s->fd >= 0) {
+        rumble_stop(s);
         ioctl(s->fd, USB_FS_STOP, &stop_in);
         if (s->out_open) {
             ioctl(s->fd, USB_FS_STOP, &stop_out);
@@ -1552,6 +1605,7 @@ static int slot_poll(struct slot *s, long now) {
             inject(s, now);
         }
     }
+    rumble_tick(s, now);
     return got;
 }
 
@@ -1606,6 +1660,15 @@ static struct slot *slot_by(int slot, const char *id) {
     if (slot < 1 || slot > MAX_SLOTS) return NULL;
     struct slot *s = &g_slots[slot - 1];
     return s->used && strcmp(s->ident, id) == 0 ? s : NULL;
+}
+
+int gc_rumble_test(int slot, const char *id) {
+    struct slot *s = slot_by(slot, id);
+    if (!s) return -1;
+    s->rumble.disabled = 0;
+    s->rumble.err_streak = 0;
+    s->rumble.test_until = now_ms() + 400;
+    return 0;
 }
 
 static void reload_users(const char *name, const char *now_name) {

@@ -183,6 +183,7 @@ h2:first-child { margin-top: 0; }
 <main class="main">
   <div class="head"><h1 id="title">Buttons</h1>
     <button class="btn" id="btnTest" style="height:38px;padding:0 16px;font-size:14px">Test buttons</button>
+    <button class="btn" id="btnRumble" style="height:38px;padding:0 16px;font-size:14px">Test rumble</button>
     <div class="seg"><button id="tabB" class="on">Buttons</button><button id="tabS">Sticks &amp; triggers</button><button id="tabH">Help</button></div></div>
   <div id="banner" class="banner hidden">This controller uses the Switch protocol (8BitDo adapter or Switch Pro): LT and RT are on / off only, without analog travel.</div>
   <section id="pageB"><div class="grid" id="rows"></div><div class="unused hidden" id="unused"></div></section>
@@ -739,6 +740,10 @@ $("kill").onclick = function () {
   }).catch(function (e) { alert("Could not stop: " + e.message); });
 };
 $("undo").onclick = undo; $("apply").onclick = apply; $("saveNew").onclick = saveNew; $("btnTest").onclick = openTester;
+$("btnRumble").onclick = function () {
+  if (!ctl) { say("No controller selected.", "warn"); return; }
+  post("/rumble?" + q()).then(function () { say("Rumble pulse sent.", "ok"); }).catch(gone);
+};
 if (history.pushState) {
   history.pushState({ gcGuard: 1 }, "");
   window.addEventListener("popstate", function () {

@@ -35,6 +35,9 @@ void gc_capture(int on);
 /* Enables or disables runtime verbose diagnostic logging. */
 void gc_set_debug(int on);
 
+/* Triggers a short (~400 ms) rumble pulse on the selected controller. */
+int gc_rumble_test(int slot, const char *id);
+
 /* Asks the main loop to release the controllers and exit. */
 void gc_stop(void);
 
