@@ -283,6 +283,9 @@ struct slot {
     struct gc_guide guide;
     struct rate_meter rate;
     struct rumble_state rumble;
+    long opened_at;
+    int xinput_wake_tried;
+    int streaming;
     int raw_left;
     unsigned rx_5s;
     long rx_5s_at;
@@ -902,20 +905,7 @@ static int open_ds4(struct slot *s, int fd, const struct gc_usb_identity *id, lo
 
 static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id, long now) {
     static const uint8_t led[3] = { 0x01, 0x03, 0x02 };
-    uint8_t dummy[20] = {0};
-    struct usb_ctl_request req;
-    (void)now;
-    /* Vendor wake-up control transfer for dormant 2.4 GHz XInput clones
-     * (ShanWan / Machenike / EasySMX); ignored harmlessly by Microsoft & 8BitDo. */
-    memset(&req, 0, sizeof req);
-    req.ucr_request.bmRequestType = 0xc1;
-    req.ucr_request.bRequest = 0x01;
-    USETW(req.ucr_request.wValue, 0x0100);
-    USETW(req.ucr_request.wIndex, (uint16_t)id->iface_index);
-    USETW(req.ucr_request.wLength, sizeof dummy);
-    req.ucr_data = dummy;
-    (void)ioctl(fd, USB_DO_REQUEST, &req);
-    nap(s, 20);
+    (void)id; (void)now;
     if (!s->out_open) {
         gc_log("%s: xinput: no OUT endpoint, stream will not start", s->path);
         return 0;
@@ -930,6 +920,25 @@ static int open_xinput(struct slot *s, int fd, const struct gc_usb_identity *id,
     }
     gc_log("%s: xinput: start packet -> %d", s->path, w);
     return 0;
+}
+
+/* Fallback vendor wake-up control transfer (0xc1/0x01/0x0100) for dormant 2.4 GHz
+ * XInput clones that stay silent after the standard LED start packet. Never sent to
+ * pads that already stream after 01 03 02 (e.g. 8BitDo 2dc8:3106). */
+static void xinput_vendor_wake(struct slot *s) {
+    static const uint8_t led[3] = { 0x01, 0x03, 0x02 };
+    uint8_t dummy[20] = {0};
+    struct usb_ctl_request req;
+    memset(&req, 0, sizeof req);
+    req.ucr_request.bmRequestType = 0xc1;
+    req.ucr_request.bRequest = 0x01;
+    USETW(req.ucr_request.wValue, 0x0100);
+    USETW(req.ucr_request.wIndex, (uint16_t)s->id.iface_index);
+    USETW(req.ucr_request.wLength, sizeof dummy);
+    req.ucr_data = dummy;
+    int r = ioctl(s->fd, USB_DO_REQUEST, &req);
+    int w = s->out_open ? pad_send(s, led, sizeof led) : -1;
+    gc_log("%s: xinput: dormant 500 ms, fallback vendor wake -> %d, led -> %d", s->path, r, w);
 }
 
 static int read_desc_cb(int fd, unsigned iface, uint8_t *buf, size_t len, void *ctx) {
@@ -1332,6 +1341,7 @@ static int slot_open(struct slot *s, const char *path, long mtime) {
     s->eps[0].nFrames = 1;
     s->eps[0].flags = USB_FS_FLAG_SINGLE_SHORT_OK | USB_FS_FLAG_MULTI_SHORT_OK;
     s->last_rx = now_ms();
+    s->opened_at = s->last_rx;
     s->raw_left = g_debug ? 3 : 0;
     gc_log("%s: %s %04x:%04x open, id %s, profile %s", path, ops->name, id.vid, id.pid,
            s->ident, s->profile);
@@ -1591,13 +1601,25 @@ static int slot_poll(struct slot *s, long now) {
         handle_report(s, now);
     }
     rate_meter_tick(&s->rate, now);
+    if (s->id.kind == GC_KIND_XINPUT) {
+        if (s->rate.hz >= 50) s->streaming = 1;
+        if (!s->have_state && !s->xinput_wake_tried && s->opened_at && now - s->opened_at >= 500) {
+            s->xinput_wake_tried = 1;
+            xinput_vendor_wake(s);
+        }
+    }
     if (g_debug) tester_tick_5s(s, now);
-    if (pad_silence_closes(s->id.kind) && now - s->last_rx > PAD_SILENCE_CLOSE_MS) {
-        slot_close(s, "no reports for 5 s", "Lost signal, reconnecting");
+    int continuous = pad_silence_closes(s->id.kind) || (s->id.kind == GC_KIND_XINPUT && s->streaming);
+    if (continuous && now - s->last_rx > (s->id.kind == GC_KIND_XINPUT ? 3000 : PAD_SILENCE_CLOSE_MS)) {
+        slot_close(s, s->id.kind == GC_KIND_XINPUT ? "XInput stream stalled" : "no reports for 5 s",
+                   "Lost signal, reconnecting");
         return 0;
     }
     if (s->pad >= 0 && s->have_state) {
-        if (!s->neutralized && pad_should_neutralize(s->id.kind, s->last_rx, now)) {
+        int want_neutral = pad_should_neutralize(s->id.kind, s->last_rx, now) ||
+                           (s->id.kind == GC_KIND_XINPUT && s->streaming &&
+                            s->last_rx > 0 && now - s->last_rx >= PAD_NEUTRALIZE_MS);
+        if (!s->neutralized && want_neutral) {
             input_neutral(&s->in);
             s->neutralized = 1;
             inject(s, now);
