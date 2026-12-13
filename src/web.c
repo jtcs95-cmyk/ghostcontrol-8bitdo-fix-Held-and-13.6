@@ -5,6 +5,7 @@
  * controllers and Kill. */
 #include "web.h"
 #include "mapper.h"
+#include "rumble.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -210,10 +211,8 @@ static void serve(int c) {
         else if (mode[0] == 'R') { l = 0; sm = base; }
         else if (mode[0] == '0') { l = 0; sm = 0; ms = 0; }
         if (pct >= 0) {
-            unsigned sl = ((unsigned)l * (unsigned)pct + 50u) / 100u;
-            unsigned ss = ((unsigned)sm * (unsigned)pct + 50u) / 100u;
-            l = sl > 255u ? 255u : (uint8_t)sl;
-            sm = ss > 255u ? 255u : (uint8_t)ss;
+            l = rumble_scale(l, (uint8_t)pct);
+            sm = rumble_scale(sm, (uint8_t)pct);
         }
         if (gc_rumble_test(slot, id, l, sm, ms, pct >= 0) != 0)
             respond(c, 409, "text/plain", "controller changed", 18);

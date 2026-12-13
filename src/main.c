@@ -746,7 +746,7 @@ static void rumble_tick(struct slot *s, long now) {
             large = 0;
             small = 0;
         }
-    } else if (s->pad >= 0) {
+    } else if (s->pad >= 0 && s->map.rumble) {
         if (now - s->rumble.last_poll < RUMBLE_POLL_MS) return;
         s->rumble.last_poll = now;
         uint8_t rem[64];

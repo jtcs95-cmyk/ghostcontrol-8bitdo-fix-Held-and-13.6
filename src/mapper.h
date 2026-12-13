@@ -29,6 +29,7 @@ struct gc_profile {
     uint8_t invert[4];          /* left x, left y, right x, right y */
     uint8_t deadzone[2];        /* percent, left / right stick */
     uint8_t trigger_threshold;  /* percent of travel at which LT/RT count as pressed */
+    uint8_t rumble;             /* 1 = vibration enabled, 0 = off */
     uint8_t rumble_large;       /* percent 0..200, left / large motor */
     uint8_t rumble_small;       /* percent 0..200, right / small motor */
 };
