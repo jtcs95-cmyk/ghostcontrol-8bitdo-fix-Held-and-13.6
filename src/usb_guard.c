@@ -105,6 +105,10 @@ static unsigned inspect(int fd, struct gc_usb_identity *id, int want_iface) {
     }
     int sony = 0;
     unsigned by_id = gc_usb_kind_by_id(vid, pid, &sony);
+    if (gc_usb_is_sony_native(vid, sony)) {
+        id->skip = "Sony native device (left to console)";
+        return GC_KIND_NONE;
+    }
     if (ioctl(fd, USB_GET_CONFIG_DESC, &active) != 0 ||
         active.bLength != 9 || active.bDescriptorType != 2) {
         id->skip = "no config descriptor";
