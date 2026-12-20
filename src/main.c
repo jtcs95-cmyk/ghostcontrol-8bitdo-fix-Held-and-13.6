@@ -51,7 +51,7 @@
 #include "mbus.h"
 
 #ifndef VERSION
-#define VERSION   "ghostcontrol-8bitdo v0.8-dev"
+#define VERSION   "ghostcontrol-8bitdo v0.8"
 #endif
 #define PROC_NAME "gc-8bitdo.elf"
 #define DATA_DIR  "/data/ghostpad"

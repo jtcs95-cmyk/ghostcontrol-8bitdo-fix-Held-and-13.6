@@ -5,7 +5,7 @@
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-PS5%20payload-003791)
 ![Tested](https://img.shields.io/badge/tested-PS5%20Slim%20FW%2012.60-success)
-![Version](https://img.shields.io/badge/version-0.7-informational)
+![Version](https://img.shields.io/badge/version-0.8-informational)
 
 A lightweight rework of [GhostControl](https://github.com/StonedModder/Ghostcontrol-PS5-USB-Controller-Patcher) by StonedModder.
 Built to be small, quiet, and safe next to the other payloads you run. The console sees a virtual DualSense for each
@@ -46,23 +46,26 @@ Up to **4 controllers at once**, in any mix of wired pads and adapters. Whatever
 | **HID / DirectInput gamepads** | USB cable (self-describing HID, incl. **Xbox Nano**, **GameSir G7 SE**) | Yes (if pad has them) | Any button | ✅ Tested |
 | **Switch Pro & NSO pads** | USB cable (`057e:2009`, `2017`, `2019`, `201a`, GP2040-CE in Switch mode) | On/Off | Xbox / Menu | ✅ Supported |
 | **Third-party DualShock 4 clones** | USB cable (explicit non-Sony VID:PIDs) | Yes | PS | Accepted |
+| **Google Stadia Controller** | USB cable (`18d1:9400`) | Yes | Any button | Experimental, untested |
 
 **Not supported:**
 - **Xbox Wireless Adapter** and **direct Bluetooth to the PS5** (GhostControl only works with USB devices — use a USB cable or a USB adapter like the 8BitDo Adapter 2).
 - **8BitDo Adapter 2 in Mac / DS4 mode** (`054c:05c4`) — switch it to **XInput** (`View + ↑`), **D-Input** (`View + ←`), or **Switch** (`View + LB`).
-- **Sony DualShock 4 / DualSense** — left to the console, which already supports them natively.
+- **Sony DualShock 4 / DualSense / DualSense Edge / Access** — left to the console, which already supports them natively.
 
 ## Features
 
 - **Five USB protocols in one payload:** XInput, self-describing HID / D-input, Switch Pro, wired Xbox (GIP), and explicit third-party DS4.
 - **Up to 4 controllers at once**, in any mix, with hot-plug and rest-mode recovery.
+- **Rumble** in PS4 games and anything that uses the classic pad API (emulators, ports, streaming clients), with per-motor strength 0–200% and an on/off switch on the mapping page. PS5-native games send haptics as audio, which a virtual pad cannot receive, so they do not rumble.
 - **DualSense-style user assignment:**
   - pressing the wake button opens the console's *"Who is using this controller?"* dialog (or signs in on the sign-in screen);
   - *"Turn off"* in the console's controller menu, *"Change user"*, and user sign-out are followed cleanly with no stuck ghost pads;
   - stale virtual pads left by a crashed/killed run are purged on startup.
 - **In-console button mapper** on port `8096`, opened from a **Media** tile:
   - press-to-bind button picker (press the physical button you want to assign — no scrolling a big table);
-  - **Test buttons** mode to inspect live inputs without triggering browser shortcuts;
+  - **Test buttons** mode to inspect live inputs, sticks and triggers without triggering browser shortcuts, plus **Test rumble** per motor;
+  - each controller's live input rate (Hz) and a **debug log** switch, so a bug report needs no special build;
   - sticks & triggers tuning (swap sticks, invert axes, dead zones, trigger press points);
   - light and dark themes; accidental Circle-exit guard (hold Circle to leave the page).
 - **Shared profiles** with symbol names (*Bolt, Leaf, Drop, …*); each controller remembers its own, and **Menu + RB / LB** switches profiles in game without touching the Xbox/PS button.
@@ -120,12 +123,12 @@ Requires a jailbroken PS5 with a payload loader. Developed and tested on **PS5 S
 
 ### Manual
 
-1. Download `GC_v0.7_8bitdo.elf` from [Releases](../../releases). Keep the filename so Payload Manager recognizes the name and version.
+1. Download `GC_v0.8_8bitdo.elf` from [Releases](../../releases). Keep the filename so Payload Manager recognizes the name and version.
 2. Upload it in Payload Manager (port `8084`), or send it to an ELF loader (port `9021`):
    ```bash
-   nc -q0 <ps5-ip> 9021 < GC_v0.7_8bitdo.elf
+   nc -q0 <ps5-ip> 9021 < GC_v0.8_8bitdo.elf
    ```
-3. A notification *"GhostControl — v0.7 started"* appears, and on first start a *GhostControl 8BitDo* tile appears in **Media**.
+3. A notification *"GhostControl — v0.8 started"* appears, and on first start a *GhostControl 8BitDo* tile appears in **Media**.
 
 ## Usage
 
@@ -176,7 +179,7 @@ Logs are written to `/data/ghostpad/ghostcontrol-8bitdo.log` (capped at 1 MB; pr
 
 ## Known limitations
 
-- No rumble and no player LEDs.
+- No player LEDs. Rumble works in PS4 games and emulators, not in PS5-native games (they use haptics).
 - No Xbox Elite Series 2 back paddles (hardware paddles mapped in slots 1–3 via Xbox Accessories still work over the adapter).
 - Switch protocol triggers are digital (on/off); use XInput or D-Input mode on the 8BitDo Adapter 2 for analog triggers.
 - Adapters without a unique USB serial remember their profile per USB port.
