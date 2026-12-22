@@ -283,7 +283,6 @@ struct slot {
     struct gc_guide guide;
     struct rate_meter rate;
     struct rumble_state rumble;
-    int streaming;
     int raw_left;
     unsigned rx_5s;
     long rx_5s_at;
@@ -1581,16 +1580,13 @@ static int slot_poll(struct slot *s, long now) {
         handle_report(s, now);
     }
     rate_meter_tick(&s->rate, now);
-    if (s->id.kind == GC_KIND_XINPUT && s->rate.hz >= 50) s->streaming = 1;
     if (g_debug) tester_tick_5s(s, now);
     if (pad_silence_closes(s->id.kind) && now - s->last_rx > PAD_SILENCE_CLOSE_MS) {
         slot_close(s, "no reports for 5 s", "Lost signal, reconnecting");
         return 0;
     }
     if (s->pad >= 0 && s->have_state) {
-        int want_neutral = pad_should_neutralize(s->id.kind, s->last_rx, now) ||
-                           (s->id.kind == GC_KIND_XINPUT && s->streaming &&
-                            s->last_rx > 0 && now - s->last_rx >= PAD_NEUTRALIZE_MS);
+        int want_neutral = pad_should_neutralize(s->id.kind, s->last_rx, now);
         if (!s->neutralized && want_neutral) {
             input_neutral(&s->in);
             s->neutralized = 1;
