@@ -290,20 +290,6 @@ static uint8_t axis(uint32_t v, int32_t lo, int32_t hi) {
     return (uint8_t)(((int64_t)d * 255 + span / 2) / span);
 }
 
-static void hat_to_buttons(uint32_t v, struct gc_input *out) {
-    static const uint32_t d[8] = {
-        GI_BIT(GI_UP),
-        GI_BIT(GI_UP) | GI_BIT(GI_RIGHT),
-        GI_BIT(GI_RIGHT),
-        GI_BIT(GI_DOWN) | GI_BIT(GI_RIGHT),
-        GI_BIT(GI_DOWN),
-        GI_BIT(GI_DOWN) | GI_BIT(GI_LEFT),
-        GI_BIT(GI_LEFT),
-        GI_BIT(GI_UP) | GI_BIT(GI_LEFT),
-    };
-    if (v < 8) out->buttons |= d[v];
-}
-
 int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
                struct gc_input *out) {
     const uint8_t *p;
@@ -340,9 +326,9 @@ int hid_decode(const struct hid_pad *pad, const uint8_t *report, uint32_t len,
                 case 0x39:
                     if (f->logical_max > f->logical_min) {
                         if ((int32_t)v >= f->logical_min && (int32_t)v <= f->logical_max)
-                            hat_to_buttons((uint32_t)((int32_t)v - f->logical_min), out);
+                            out->buttons |= gi_hat((uint32_t)((int32_t)v - f->logical_min));
                     } else {
-                        hat_to_buttons(v, out);
+                        out->buttons |= gi_hat(v);
                     }
                     used = 1;
                     break;

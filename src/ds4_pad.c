@@ -5,20 +5,6 @@
 #include "usb_io.h"
 #include <string.h>
 
-static uint32_t hat(unsigned v) {
-    static const uint32_t dirs[8] = {
-        GI_BIT(GI_UP),
-        GI_BIT(GI_UP) | GI_BIT(GI_RIGHT),
-        GI_BIT(GI_RIGHT),
-        GI_BIT(GI_DOWN) | GI_BIT(GI_RIGHT),
-        GI_BIT(GI_DOWN),
-        GI_BIT(GI_DOWN) | GI_BIT(GI_LEFT),
-        GI_BIT(GI_LEFT),
-        GI_BIT(GI_UP) | GI_BIT(GI_LEFT),
-    };
-    return v < 8 ? dirs[v] : 0;
-}
-
 int ds4_handle_packet(const uint8_t *b, uint32_t len, struct gc_input *o) {
     if (!b || !o || len < 1) return 0;
     unsigned off;
@@ -27,7 +13,7 @@ int ds4_handle_packet(const uint8_t *b, uint32_t len, struct gc_input *o) {
     else off = 0;                             /* dongle that strips report id */
     if (len < off + 9) return 0;
     const uint8_t *p = b + off;
-    uint32_t btn = hat(p[4] & 0x0f);
+    uint32_t btn = gi_hat(p[4] & 0x0f);
     if (p[4] & 0x10) btn |= GI_BIT(GI_X);     /* square, left */
     if (p[4] & 0x20) btn |= GI_BIT(GI_A);     /* cross, bottom */
     if (p[4] & 0x40) btn |= GI_BIT(GI_B);     /* circle, right */

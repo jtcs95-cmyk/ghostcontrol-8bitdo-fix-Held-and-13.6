@@ -17,3 +17,18 @@ struct gc_input {
     uint8_t lx, ly, rx, ry;     /* PlayStation orientation: 0 = left / up */
     uint8_t lt, rt;             /* 0..255; on/off (0/255) on the Switch protocol */
 };
+
+/* D-pad hat: 0 = up, then clockwise to 7 = up-left; anything else is centred. */
+static inline uint32_t gi_hat(unsigned v) {
+    static const uint32_t dirs[8] = {
+        GI_BIT(GI_UP),
+        GI_BIT(GI_UP) | GI_BIT(GI_RIGHT),
+        GI_BIT(GI_RIGHT),
+        GI_BIT(GI_DOWN) | GI_BIT(GI_RIGHT),
+        GI_BIT(GI_DOWN),
+        GI_BIT(GI_DOWN) | GI_BIT(GI_LEFT),
+        GI_BIT(GI_LEFT),
+        GI_BIT(GI_UP) | GI_BIT(GI_LEFT),
+    };
+    return v < 8 ? dirs[v] : 0;
+}

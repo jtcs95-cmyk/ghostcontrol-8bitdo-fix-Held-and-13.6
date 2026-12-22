@@ -60,12 +60,8 @@ static void parse_full(const uint8_t *b, struct gc_input *o) {
 }
 
 static void parse_simple(const uint8_t *b, struct gc_input *o) {
-    static const uint32_t hat[8] = {
-        GI_BIT(GI_UP), GI_BIT(GI_UP) | GI_BIT(GI_RIGHT), GI_BIT(GI_RIGHT),
-        GI_BIT(GI_DOWN) | GI_BIT(GI_RIGHT), GI_BIT(GI_DOWN), GI_BIT(GI_DOWN) | GI_BIT(GI_LEFT),
-        GI_BIT(GI_LEFT), GI_BIT(GI_UP) | GI_BIT(GI_LEFT) };
     uint8_t br = b[1], bs = b[2], bl = b[8];
-    o->buttons = buttons(br, bs, bl) | (b[3] < 8 ? hat[b[3]] : 0);
+    o->buttons = buttons(br, bs, bl) | gi_hat(b[3]);
     o->lx = b[4]; o->ly = (uint8_t)(255u - b[5]);
     o->rx = b[6]; o->ry = (uint8_t)(255u - b[7]);
     o->lt = (bl & 0x80) ? 255 : 0;
