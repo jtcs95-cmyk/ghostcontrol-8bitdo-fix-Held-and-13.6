@@ -54,8 +54,8 @@ run_case "Output item shifts Input bit offset"        src/hid_pad.c \
     '} else if (tag == 0x8) {        /* Input (Output/Feature have separate bit spaces) */' \
     '} else if (tag == 0x8 || tag == 0x9) {'
 run_case "1-based hat ignores logical_min (ghost Up)" src/hid_pad.c \
-    'hat_to_buttons((uint32_t)((int32_t)v - f->logical_min), out);' \
-    'hat_to_buttons(v, out);'
+    'out->buttons |= gi_hat((uint32_t)((int32_t)v - f->logical_min));' \
+    'out->buttons |= gi_hat(v);'
 run_case "profile combo uses View (collides 8BitDo)"  src/mapper.c \
     'const uint32_t menu = GI_BIT(GI_MENU), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);' \
     'const uint32_t menu = GI_BIT(GI_VIEW), lb = GI_BIT(GI_LB), rb = GI_BIT(GI_RB);'
