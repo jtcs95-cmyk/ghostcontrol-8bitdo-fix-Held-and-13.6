@@ -198,7 +198,8 @@ h2:first-child { margin-top: 0; }
     <ul>
       <li><b>Menu + RB / Menu + LB</b><span>Next / previous profile. A notification shows its name.</span></li>
       <li><b>Xbox</b><span>The PS button, sent at once and held for as long as you hold it — never part of a shortcut.</span></li>
-      <li><b>View + Menu together</b><span>Touchpad click (can be turned off in Sticks &amp; triggers).</span></li>
+      <li><b>Touchpad combo (View + Menu by default)</b><span>Touchpad click (can be turned off in Sticks &amp; triggers).</span></li>
+      <li><b>Hold the swipe button (View by default), flick right stick</b><span>Touchpad swipe in that direction (can be turned off in Sticks &amp; triggers).</span></li>
       <li><b>Hold Circle on this page</b><span>Exits the mapping page (a short tap closes a dialog instead of leaving).</span></li>
       <li><b>Test buttons</b><span>Opens a live button check mode; only the Exit button at the bottom closes it.</span></li>
     </ul>
@@ -266,8 +267,11 @@ var SYM = {   /* profile symbols: [colour, path] */
   Clover: ["#3a9a3a", '<circle cx="12" cy="7.5" r="3.6"/><circle cx="7.5" cy="12" r="3.6"/><circle cx="16.5" cy="12" r="3.6"/><circle cx="12" cy="16.5" r="3.6"/><path d="M12 12l3 9" stroke="currentColor" stroke-width="2"/>']
 };
 var ALL = ["Bolt", "Leaf", "Drop", "Heart", "Moon", "Sun", "Diamond", "Flame", "Cloud", "Crown", "Bell", "Clover"];
+var COMBOS = [["view", "menu"], ["view", "rs"], ["view", "ls"], ["ls", "rs"]];
+function comboKeys() { return COMBOS[+m.combo_keys || 0] || COMBOS[0]; }
 var SWITCHES = [["rumble", "Vibration (rumble)", "Turn controller vibration on or off"],
-  ["touch_combo", "View + Menu = touchpad", "Press both together for a touchpad click"],
+  ["touch_combo", "Touchpad click combo", "Press two buttons together for a touchpad click"],
+  ["touch_swipe", "Right stick swipe", "Hold the swipe button, then flick the right stick"],
   ["swap_sticks", "Swap sticks", "The left stick works as the right one and back"],
   ["invert_left_x", "Invert left stick X", ""], ["invert_left_y", "Invert left stick Y", ""],
   ["invert_right_x", "Invert right stick X", ""], ["invert_right_y", "Invert right stick Y", ""]];
@@ -434,7 +438,7 @@ function renderRows() {
     var was = IN.filter(function (k) { return saved[k] == o[0]; }).join();
     if (src.join() != was) b.classList.add("chg");
     b.innerHTML = (src.length ? src.map(chip).join("") : '<span class="none">nothing</span>') +
-      (o[0] == "touchpad" && m.touch_combo == "1" ? '<span class="chip fixed">' + label("view") + "+" + label("menu") + "</span>" : "") +
+      (o[0] == "touchpad" && m.touch_combo == "1" ? '<span class="chip fixed">' + label(comboKeys()[0]) + "+" + label(comboKeys()[1]) + "</span>" : "") +
       '<span class="car">▾</span>';
     b.onclick = function () { openPicker(o); };
     row.appendChild(b); box.appendChild(row);
@@ -523,6 +527,8 @@ function openTester() {
     d.innerHTML = chip(k) + "<div>" + label(k) + "<small>" + mapped + "</small></div>";
     grid.appendChild(d);
   });
+  var swipeBox = el("div", "tlast", '<span>Touchpad swipe</span><span id="tSwipe" class="mut">' +
+    (m.touch_swipe == "1" ? "Hold " + label(IN[m.swipe_button] || "view") + ", flick the right stick" : "Turned off") + "</span>");
   var end = el("div", "end"), exitBtn = el("button", "btn pri", "Exit");
   var close = function () {
     if (!tester) return;
@@ -533,7 +539,7 @@ function openTester() {
   post("/capture?on=2").catch(function () {});
   exitBtn.onclick = close;
   end.appendChild(exitBtn);
-  dlg.appendChild(padHint); dlg.appendChild(lastBox); dlg.appendChild(analog); dlg.appendChild(grid); dlg.appendChild(end);
+  dlg.appendChild(padHint); dlg.appendChild(lastBox); dlg.appendChild(analog); dlg.appendChild(swipeBox); dlg.appendChild(grid); dlg.appendChild(end);
   veil.appendChild(dlg); document.body.appendChild(veil);
   var curB = liveState ? liveState.buttons : 0, curLt = liveState ? liveState.lt : 0, curRt = liveState ? liveState.rt : 0;
   tester = {
@@ -541,7 +547,12 @@ function openTester() {
     prevB: curB,
     prevLt: curLt,
     prevRt: curRt,
+    swipes: liveState ? liveState.swipes : 0,
     update: function (live) {
+      if (live.swipes !== tester.swipes) {
+        tester.swipes = live.swipes;
+        $("tSwipe").textContent = ["", "\u2191 Up", "\u2193 Down", "\u2190 Left", "\u2192 Right"][live.swipe] || "";
+      }
       $("tPadHint").classList.toggle("hidden", !!live.pad);
       var lx = live.lx != null ? live.lx : 128, ly = live.ly != null ? live.ly : 128;
       var rx = live.rx != null ? live.rx : 128, ry = live.ry != null ? live.ry : 128;
@@ -582,6 +593,23 @@ function renderSettings() {
     t.onclick = function () { m[s[0]] = m[s[0]] == "1" ? "0" : "1"; renderSettings(); renderRows(); refreshBar(); };
     row.appendChild(t); o.appendChild(row);
   });
+  var cr = el("div", "set", '<div><div class="t">Click combo buttons</div></div>');
+  var cs = el("select", "btn");
+  COMBOS.forEach(function (c, i) {
+    var op = el("option", "", label(c[0]) + " + " + label(c[1])); op.value = i; cs.appendChild(op);
+  });
+  cs.value = +m.combo_keys || 0;
+  cs.onchange = function () { m.combo_keys = cs.value; renderRows(); refreshBar(); };
+  cr.appendChild(cs); o.appendChild(cr);
+  var sr = el("div", "set", '<div><div class="t">Swipe button</div><div class="d">Held with the right stick. Its normal action is delayed while the stick rests.</div></div>');
+  var sel = el("select", "btn");
+  IN.forEach(function (k, i) {
+    if (["view", "share", "ls", "rs"].indexOf(k) < 0) return;
+    var op = el("option", "", label(k)); op.value = i; sel.appendChild(op);
+  });
+  sel.value = m.swipe_button != null ? m.swipe_button : IN.indexOf("view");
+  sel.onchange = function () { m.swipe_button = sel.value; refreshBar(); };
+  sr.appendChild(sel); o.appendChild(sr);
   STEPS.forEach(function (s) {
     var row = el("div", "set", '<div><div class="t">' + s[1] + "</div>" + (s[2] ? '<div class="d">' + s[2] + "</div>" : "") + "</div>");
     var st = el("div", "step"), minus = el("button", "", "−"), plus = el("button", "", "+"), out = el("output", "", (m[s[0]] != null ? m[s[0]] : 0) + "%");
