@@ -194,7 +194,149 @@ static void test_profile_combo_is_menu(void) {
     CHECK(b == GI_BIT(GI_RB));
 }
 
+static void test_view_stick_swipe(void) {
+    struct gc_profile p;
+    struct gc_input in;
+    struct gc_combo c;
+    ScePadData out;
+
+    mapper_defaults(&p);
+    memset(&c, 0, sizeof c);
+    memset(&in, 0, sizeof in);
+    in.lx = in.ly = in.rx = in.ry = 128;
+
+    /* View held, then flick right: finger moves left to right, nothing else leaks. */
+    in.buttons = GI_BIT(GI_VIEW);
+    mapper_apply(&p, &in, &c, 1000, &out);
+    CHECK_EQ(out.buttons, 0);
+    in.rx = 255;
+    mapper_apply(&p, &in, &c, 1050, &out);
+    CHECK_EQ(out.touchData.fingers, 1);
+    CHECK_EQ(out.rightStick.x, 128);
+    int x0 = out.touchData.touch[0].x;
+    mapper_apply(&p, &in, &c, 1150, &out);
+    CHECK(out.touchData.touch[0].x > x0);
+    CHECK_EQ(out.buttons, 0);
+    /* Holding the stick does not repeat the swipe. */
+    mapper_apply(&p, &in, &c, 1300, &out);
+    CHECK_EQ(out.touchData.fingers, 0);
+    /* Back to rest, flick up: a second swipe. */
+    in.rx = 128;
+    mapper_apply(&p, &in, &c, 1320, &out);
+    in.ry = 0;
+    mapper_apply(&p, &in, &c, 1340, &out);
+    CHECK_EQ(out.touchData.fingers, 1);
+    int y0 = out.touchData.touch[0].y;
+    mapper_apply(&p, &in, &c, 1440, &out);
+    CHECK(out.touchData.touch[0].y < y0);
+    /* Releasing View after a swipe does not send Create. */
+    in.buttons = 0; in.ry = 128;
+    mapper_apply(&p, &in, &c, 1600, &out);
+    CHECK_EQ(out.buttons, 0);
+
+    /* A short View tap is still Create. */
+    memset(&c, 0, sizeof c);
+    in.buttons = GI_BIT(GI_VIEW);
+    mapper_apply(&p, &in, &c, 2000, &out);
+    in.buttons = 0;
+    mapper_apply(&p, &in, &c, 2050, &out);
+    CHECK(out.buttons & SCE_PAD_BUTTON_CREATE);
+
+    /* A stick already in use (camera) is left alone. */
+    memset(&c, 0, sizeof c);
+    in.buttons = GI_BIT(GI_VIEW); in.rx = 255;
+    mapper_apply(&p, &in, &c, 3000, &out);
+    CHECK_EQ(out.touchData.fingers, 0);
+    CHECK_EQ(out.rightStick.x, 255);
+
+    CHECK_EQ(c.sw_last, 0);
+
+    /* Swipe works with the click shortcut off, and a tap is still Create. */
+    p.touch_combo = 0;
+    memset(&c, 0, sizeof c);
+    in.rx = 128; in.buttons = GI_BIT(GI_VIEW);
+    mapper_apply(&p, &in, &c, 3500, &out);
+    in.buttons = 0;
+    mapper_apply(&p, &in, &c, 3550, &out);
+    CHECK(out.buttons & SCE_PAD_BUTTON_CREATE);
+    memset(&c, 0, sizeof c);
+    in.buttons = GI_BIT(GI_VIEW);
+    mapper_apply(&p, &in, &c, 3600, &out);
+    in.rx = 0;
+    mapper_apply(&p, &in, &c, 3650, &out);
+    CHECK_EQ(out.touchData.fingers, 1);
+    CHECK_EQ(c.sw_last, 3);
+
+    /* Switched off: the stick stays a stick. */
+    p.touch_swipe = 0;
+    memset(&c, 0, sizeof c);
+    mapper_apply(&p, &in, &c, 3700, &out);
+    CHECK_EQ(out.touchData.fingers, 0);
+    CHECK_EQ(out.rightStick.x, 0);
+    p.touch_swipe = p.touch_combo = 1;
+
+    /* Another swipe button: L3 swipes, and its tap is still L3. */
+    p.swipe_button = GI_LS;
+    memset(&c, 0, sizeof c);
+    in.rx = 128; in.buttons = GI_BIT(GI_LS);
+    mapper_apply(&p, &in, &c, 3800, &out);
+    CHECK_EQ(out.buttons, 0);
+    in.rx = 255;
+    mapper_apply(&p, &in, &c, 3850, &out);
+    CHECK_EQ(out.touchData.fingers, 1);
+    memset(&c, 0, sizeof c);
+    in.rx = 128;
+    mapper_apply(&p, &in, &c, 3900, &out);
+    in.buttons = 0;
+    mapper_apply(&p, &in, &c, 3950, &out);
+    CHECK(out.buttons & SCE_PAD_BUTTON_L3);
+    /* ... and View is then an ordinary button. */
+    memset(&c, 0, sizeof c);
+    in.buttons = GI_BIT(GI_VIEW); in.rx = 255;
+    mapper_apply(&p, &in, &c, 3960, &out);
+    CHECK_EQ(out.touchData.fingers, 0);
+    {
+        char text[2048];
+        struct gc_profile back;
+        mapper_format(&p, text, sizeof text);
+        CHECK_EQ(mapper_parse(text, &back), 0);
+        CHECK_EQ(back.swipe_button, GI_LS);
+    }
+    p.swipe_button = GI_VIEW;
+
+    /* View + R3 as the click combo, alone and with View also the swipe button. */
+    p.combo_keys = COMBO_VIEW_RS;
+    memset(&c, 0, sizeof c);
+    in.rx = 128; in.buttons = GI_BIT(GI_VIEW);
+    mapper_apply(&p, &in, &c, 5000, &out);
+    in.buttons = GI_BIT(GI_VIEW) | GI_BIT(GI_RS);
+    mapper_apply(&p, &in, &c, 5050, &out);
+    CHECK_EQ(out.buttons, SCE_PAD_BUTTON_TOUCH_PAD);
+    memset(&c, 0, sizeof c);
+    in.buttons = GI_BIT(GI_RS);
+    mapper_apply(&p, &in, &c, 5200, &out);
+    in.buttons = GI_BIT(GI_VIEW) | GI_BIT(GI_RS);
+    mapper_apply(&p, &in, &c, 5250, &out);
+    CHECK_EQ(out.buttons, SCE_PAD_BUTTON_TOUCH_PAD);
+    /* A button outside the list falls back to View. */
+    p.swipe_button = GI_A;
+    memset(&c, 0, sizeof c);
+    in.buttons = GI_BIT(GI_A);
+    mapper_apply(&p, &in, &c, 5400, &out);
+    CHECK_EQ(out.buttons, SCE_PAD_BUTTON_CROSS);
+    p.swipe_button = GI_VIEW; p.combo_keys = COMBO_VIEW_MENU;
+
+    /* View, then Menu: still the touchpad click. */
+    memset(&c, 0, sizeof c);
+    in.rx = 128; in.buttons = GI_BIT(GI_VIEW);
+    mapper_apply(&p, &in, &c, 4000, &out);
+    in.buttons = GI_BIT(GI_VIEW) | GI_BIT(GI_MENU);
+    mapper_apply(&p, &in, &c, 4200, &out);
+    CHECK_EQ(out.buttons, SCE_PAD_BUTTON_TOUCH_PAD);
+}
+
 int main(void) {
+    test_view_stick_swipe();
     test_defaults_and_apply();
     test_format_parse_round_trip();
     test_profile_names();
