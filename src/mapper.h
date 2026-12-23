@@ -22,9 +22,16 @@ extern const char *const mapper_profile_list[PROFILES_MAX];
 
 /* A mapping. Inputs are kept by position (Xbox names: a = bottom face
  * button), so a profile means the same on Xbox and Switch layouts. */
+enum gc_combo_keys {
+    COMBO_VIEW_MENU, COMBO_VIEW_RS, COMBO_VIEW_LS, COMBO_LS_RS, COMBO_KEYS_COUNT
+};
+
 struct gc_profile {
     uint8_t map[GI_COUNT];      /* enum gc_out per input */
-    uint8_t touch_combo;        /* View + Menu together = touchpad */
+    uint8_t touch_combo;        /* two buttons together = touchpad click */
+    uint8_t combo_keys;         /* which two: enum gc_combo_keys */
+    uint8_t touch_swipe;        /* button + right stick = touchpad swipe */
+    uint8_t swipe_button;       /* enum gc_in held for a swipe, View by default */
     uint8_t swap_sticks;
     uint8_t invert[4];          /* left x, left y, right x, right y */
     uint8_t deadzone[2];        /* percent, left / right stick */
@@ -34,8 +41,16 @@ struct gc_profile {
     uint8_t rumble_small;       /* percent 0..200, right / small motor */
 };
 
-/* View + Menu chord detector, one per controller. */
-struct gc_combo { int mode; uint32_t first, tap; int tap_frames; long t0; };
+/* Touchpad chord detector, one per controller. */
+struct gc_combo {
+    int mode; uint32_t first, tap; int tap_frames; long t0;
+    /* View + right stick swipe */
+    int sw_state, sw_used, sw_moving, sw_dx, sw_dy;
+    long sw_view_t0, sw_t0;
+    uint8_t sw_finger;          /* changes with every swipe */
+    uint8_t sw_last;            /* last swipe: 1 up, 2 down, 3 left, 4 right */
+    int sw_tap;                 /* frames left of a replayed View tap */
+};
 
 void mapper_defaults(struct gc_profile *p);
 /* Menu (Start) + RB = next profile, Menu (Start) + LB = previous, one per controller. */

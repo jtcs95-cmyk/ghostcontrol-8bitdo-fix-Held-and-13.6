@@ -37,20 +37,29 @@ void mapper_defaults(struct gc_profile *p) {
     memset(p, 0, sizeof(*p));
     memcpy(p->map, map, sizeof(map));
     p->touch_combo = 1;
+    p->touch_swipe = 1;
+    p->swipe_button = GI_VIEW;
     p->trigger_threshold = 6;
     p->rumble = 1;
     p->rumble_large = 100;
     p->rumble_small = 100;
 }
 
-/* ── View + Menu = touchpad click ─────────────────────────────────────────
- * Xbox pads have no key that reaches Capture. A lone View/Menu is held back
+/* ── Two buttons = touchpad click ─────────────────────────────────────────
+ * Xbox pads have no key that reaches Capture. A lone button of the pair is held back
  * for COMBO_MS so the chord never leaks; a shorter tap is replayed. */
 #define COMBO_MS   120
 #define TAP_FRAMES 4
 
-static int apply_combo(struct gc_combo *c, uint32_t *b, long now) {
-    const uint32_t both = GI_BIT(GI_VIEW) | GI_BIT(GI_MENU);
+static uint32_t combo_mask(const struct gc_profile *p) {
+    static const uint32_t m[COMBO_KEYS_COUNT] = {
+        GI_BIT(GI_VIEW) | GI_BIT(GI_MENU), GI_BIT(GI_VIEW) | GI_BIT(GI_RS),
+        GI_BIT(GI_VIEW) | GI_BIT(GI_LS),   GI_BIT(GI_LS) | GI_BIT(GI_RS),
+    };
+    return m[p->combo_keys < COMBO_KEYS_COUNT ? p->combo_keys : COMBO_VIEW_MENU];
+}
+
+static int apply_combo(struct gc_combo *c, uint32_t *b, uint32_t both, long now) {
     uint32_t held = *b & both;
     switch (c->mode) {
     case 0: if (held == both) c->mode = 2;                      /* idle */
@@ -65,6 +74,81 @@ static int apply_combo(struct gc_combo *c, uint32_t *b, long now) {
     if (c->mode == 1 || c->mode == 2) *b &= ~both;
     if (c->mode == 0 && c->tap_frames > 0) { *b |= c->tap; c->tap_frames--; }
     return c->mode == 2;
+}
+
+/* ── Button + right stick = touchpad swipe ──────────────────────────────────
+ * Hold the swipe button with the stick at rest, then flick it: one finger crosses the pad
+ * in that direction. The button is held back for SWIPE_WAIT_MS so it does not reach
+ * the game first; a shorter tap is replayed, a longer hold passes through. */
+#define SWIPE_WAIT_MS 400
+#define SWIPE_MS      200
+#define SWIPE_REST    40     /* stick counts as centred within this */
+#define SWIPE_FLICK   90     /* and as flicked beyond this */
+#define TOUCH_CX      960    /* stays inside a 1920x942 pad */
+#define TOUCH_CY      471
+#define TOUCH_HALF_X  600
+#define TOUCH_HALF_Y  350
+
+enum { SW_IDLE, SW_ARMED, SW_PASS };
+
+/* Returns 1 while the right stick belongs to the swipe. */
+static int apply_swipe(struct gc_combo *c, uint32_t *b, const struct gc_input *in,
+                       uint32_t key, uint32_t both, long now) {
+    int view = (*b & key) != 0, partner = (both & key) && (*b & both & ~key);
+    int chording = (both & key) && c->mode != 0;
+    int dx = in->rx - 128, dy = in->ry - 128, ax = abs(dx), ay = abs(dy);
+    int rest = ax < SWIPE_REST && ay < SWIPE_REST;
+
+    if (c->sw_moving && now - c->sw_t0 >= SWIPE_MS) c->sw_moving = 0;
+
+    if (c->sw_state == SW_IDLE && view) {
+        if (!partner && rest && !chording) {
+            c->sw_state = SW_ARMED; c->sw_view_t0 = now; c->sw_used = 0;
+        } else c->sw_state = SW_PASS;
+    }
+    if (c->sw_state == SW_PASS) {
+        if (!view) c->sw_state = SW_IDLE;
+        return 0;
+    }
+    if (c->sw_state != SW_ARMED) return 0;
+
+    if (!view) {
+        if (!c->sw_used) { c->sw_tap = TAP_FRAMES; }
+        if (!c->sw_moving) c->sw_state = SW_IDLE;
+        return c->sw_moving;
+    }
+    if (!c->sw_used && (partner || now - c->sw_view_t0 >= SWIPE_WAIT_MS)) {
+        c->sw_state = SW_PASS;   /* click combo, or a plain long press */
+        return 0;
+    }
+    /* sw_dx/sw_dy stay set until the stick rests: one swipe per flick. */
+    if (rest) { if (!c->sw_moving) c->sw_dx = c->sw_dy = 0; }
+    else if (!c->sw_moving && !c->sw_dx && !c->sw_dy && (ax > SWIPE_FLICK || ay > SWIPE_FLICK)) {
+        c->sw_dx = ax >= ay ? (dx > 0 ? 1 : -1) : 0;
+        c->sw_dy = ax >= ay ? 0 : (dy > 0 ? 1 : -1);
+        c->sw_used = c->sw_moving = 1;
+        c->sw_t0 = now;
+        c->sw_last = c->sw_dy ? (c->sw_dy < 0 ? 1 : 2) : (c->sw_dx < 0 ? 3 : 4);
+        c->sw_finger = (uint8_t)((c->sw_finger % 127) + 1);
+    }
+    *b &= ~key;
+    return c->sw_used;
+}
+
+/* View (default), Share, L3 or R3. */
+static uint32_t swipe_key(const struct gc_profile *p) {
+    unsigned i = p->swipe_button;
+    if (i != GI_SHARE && i != GI_LS && i != GI_RS) i = GI_VIEW;
+    return GI_BIT(i);
+}
+
+static void swipe_touch(const struct gc_combo *c, long now, ScePadData *out) {
+    if (!c->sw_moving) return;
+    int t = (int)(now - c->sw_t0);
+    out->touchData.fingers = 1;
+    out->touchData.touch[0].x = (uint16_t)(TOUCH_CX + c->sw_dx * (2 * TOUCH_HALF_X * t / SWIPE_MS - TOUCH_HALF_X));
+    out->touchData.touch[0].y = (uint16_t)(TOUCH_CY + c->sw_dy * (2 * TOUCH_HALF_Y * t / SWIPE_MS - TOUCH_HALF_Y));
+    out->touchData.touch[0].finger = c->sw_finger;
 }
 
 int mapper_profile_combo(struct gc_guide *g, uint32_t *b, long now) {
@@ -104,7 +188,11 @@ void mapper_apply(const struct gc_profile *p, const struct gc_input *in,
     uint32_t pressed = in->buttons & ~(GI_BIT(GI_LT) | GI_BIT(GI_RT));
     if (in->lt > thr) pressed |= GI_BIT(GI_LT);
     if (in->rt > thr) pressed |= GI_BIT(GI_RT);
-    int touch = p->touch_combo && apply_combo(combo, &pressed, now);
+    int swiping = p->touch_swipe && apply_swipe(combo, &pressed, in, swipe_key(p),
+                                            p->touch_combo ? combo_mask(p) : 0, now);
+    int touch = p->touch_combo && apply_combo(combo, &pressed, combo_mask(p), now);
+    /* Replayed after the chord detector, so it works with that one off too. */
+    if (combo->sw_tap > 0) { pressed |= swipe_key(p); combo->sw_tap--; }
 
     uint32_t buttons = touch ? SCE_PAD_BUTTON_TOUCH_PAD : 0;
     unsigned l2 = 0, r2 = 0;
@@ -119,6 +207,7 @@ void mapper_apply(const struct gc_profile *p, const struct gc_input *in,
     }
 
     uint8_t s[4] = { in->lx, in->ly, in->rx, in->ry };
+    if (swiping) s[2] = s[3] = 128;
     if (p->swap_sticks) {
         uint8_t t0 = s[0], t1 = s[1];
         s[0] = s[2]; s[1] = s[3]; s[2] = t0; s[3] = t1;
@@ -135,13 +224,14 @@ void mapper_apply(const struct gc_profile *p, const struct gc_input *in,
     out->analogButtons.r2 = (uint8_t)r2;
     out->connected = 1;
     out->quat.w = 1.0f;
+    if (p->touch_swipe) swipe_touch(combo, now, out);
 }
 
 /* ── Text form ────────────────────────────────────────────────────────── */
 static const char *const opt_names[] = {
     "touch_combo", "swap_sticks", "invert_left_x", "invert_left_y",
     "invert_right_x", "invert_right_y", "deadzone_left", "deadzone_right",
-    "trigger_threshold", "rumble", "rumble_large", "rumble_small"
+    "trigger_threshold", "rumble", "rumble_large", "rumble_small", "touch_swipe", "swipe_button", "combo_keys"
 };
 enum { OPT_COUNT = sizeof(opt_names) / sizeof(opt_names[0]) };
 
@@ -155,7 +245,10 @@ static uint8_t *opt_ptr(struct gc_profile *p, int i, int *lo, int *hi) {
     case 8: *lo = 1; *hi = 99; return &p->trigger_threshold;
     case 9: return &p->rumble;
     case 10: *hi = 200; return &p->rumble_large;
-    default: *hi = 200; return &p->rumble_small;
+    case 11: *hi = 200; return &p->rumble_small;
+    case 12: return &p->touch_swipe;
+    case 13: *hi = GI_COUNT - 1; return &p->swipe_button;
+    default: *hi = COMBO_KEYS_COUNT - 1; return &p->combo_keys;
     }
 }
 

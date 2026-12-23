@@ -616,6 +616,7 @@ static void inject(struct slot *s, long now) {
         p.buttons &= SCE_PAD_BUTTON_CROSS;
         p.analogButtons.l2 = 0;
         p.analogButtons.r2 = 0;
+        memset(&p.touchData, 0, sizeof p.touchData);   /* must not scroll the page */
     }
     scePadVirtualDeviceInsertData(s->pad, &p);
     s->last_inject = now;
@@ -1630,11 +1631,12 @@ size_t gc_status_json(char *buf, size_t size) {
         const struct slot *s = &g_slots[i];
         if (!s->used) continue;
         PUT("%s{\"slot\":%d,\"id\":\"%s\",\"kind\":\"%s\",\"hz\":%u,\"profile\":\"%s\",\"switch\":%d,\"nintendo\":%d,"
-            "\"vid\":\"%04x\",\"pid\":\"%04x\",\"pad\":%d,\"buttons\":%u,\"lx\":%u,\"ly\":%u,\"rx\":%u,\"ry\":%u,\"lt\":%u,\"rt\":%u}",
+            "\"vid\":\"%04x\",\"pid\":\"%04x\",\"pad\":%d,\"buttons\":%u,\"lx\":%u,\"ly\":%u,\"rx\":%u,\"ry\":%u,\"lt\":%u,\"rt\":%u,\"swipes\":%u,\"swipe\":%u}",
             first ? "" : ",", i + 1, s->ident, ops_of(s->id.kind)->name, (unsigned)s->rate.hz,
             s->profile, s->id.kind == GC_KIND_SWITCH, s->nintendo,
             s->id.vid, s->id.pid, s->pad >= 0, (unsigned)s->in.buttons,
-            s->in.lx, s->in.ly, s->in.rx, s->in.ry, s->in.lt, s->in.rt);
+            s->in.lx, s->in.ly, s->in.rx, s->in.ry, s->in.lt, s->in.rt,
+            s->combo.sw_finger, s->combo.sw_last);
         first = 0;
     }
     const char *names[PROFILES_MAX];
