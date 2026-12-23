@@ -87,7 +87,8 @@ The built-in **Default** profile. Everything except the shortcuts below can be r
 | View | Create |
 | Menu | Options |
 | Xbox / Guide | PS |
-| **View + Menu** together | Touchpad click |
+| **View + Menu** together (selectable) | Touchpad click |
+| Hold **View** (selectable), flick the **right stick** | Touchpad swipe |
 | Share (Series X\|S, GIP) / Capture (Switch) | Touchpad click |
 | **Menu + LB / RB** | Previous / Next profile |
 
@@ -110,7 +111,7 @@ Stick Y orientation is converted automatically for all protocols. If you also us
 
 ## Installation
 
-Requires a jailbroken PS5 with a payload loader. Developed and tested on **PS5 Slim, FW 12.60, kstuff-lite, Payload Manager 0.6.3**.
+Requires a jailbroken PS5 with a payload loader. Developed and tested on **PS5 Slim, FW 12.60, kstuff-lite, Payload Manager 0.6.3**. Also tested on **PS5 (original "fat" model), FW 12.40**, with an **8BitDo Ultimate 2**.
 
 ### From Payload Manager (recommended)
 
